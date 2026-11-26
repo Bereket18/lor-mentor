@@ -129,7 +129,11 @@ export default function CompleteProfilePage() {
       const completion: PasswordlessCompletion = await completeProfile(data);
       if (completion.next === "signed_in") {
         await checkAuth();
-        if (completion.switchedAccount) {
+        if (completion.recoveredLegacyPassword) {
+          toast.success(
+            "We signed you in. Your old password was disabled; set a new one in Profile.",
+          );
+        } else if (completion.switchedAccount) {
           // P1-6: the browser held another account's session; the API revoked
           // it before issuing this one.
           toast.success(

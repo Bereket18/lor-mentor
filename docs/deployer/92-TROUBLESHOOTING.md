@@ -83,6 +83,7 @@ that never became healthy, or DNS/TLS not being ready yet.
 | Verification code rejected as expired | The code is valid for **15 minutes** | Use "resend verification" |
 | Password-reset link rejected | The link is valid for **1 hour**, and is single-use | Request a new one |
 | A staff member cannot see a page they should | Role, department scope, or account status | Check their role in the users module; the RBAC rules are in [70-SECURITY.md](70-SECURITY.md) |
+| A student's old password stops working after they sign in with an email link | The account still held an **unverified** password, which is treated as pre-hijacked and disabled during recovery | Expected. `AUTH_PREHIJACK_RECOVERED` is audited and the owner is emailed. The sign-in page says "We signed you in. Your old password was disabled; set a new one in Profile." Tell the student to set a new password in **Profile**. If `AUTH_PREHIJACK_NOTICE_FAILED` appears in the audit log, fix SMTP ([41-EMAIL-SETUP.md](41-EMAIL-SETUP.md)) — recovery itself already succeeded |
 | Refresh attempts fail while Redis is down | `REDIS_FAIL_MODE=closed` (the safe default) rejects refresh when the token denylist is unavailable | Bring Redis back: `docker compose … up -d redis`. Change the fail mode only as a deliberate debug step |
 
 ---

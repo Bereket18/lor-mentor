@@ -8,6 +8,7 @@ import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { UsersService } from '../users/users.service';
 import type { AuthMailService } from './auth-mail.service';
+import type { MailService } from '../mail/mail.service';
 import type { AuthRateLimitService } from './auth-rate-limit.service';
 import type { AuthService } from './auth.service';
 import type { AuthMethodsConfig } from './auth-methods.config';
@@ -85,6 +86,9 @@ function buildHarness() {
     auditLog: {
       create: jest.fn().mockResolvedValue({}),
     },
+    verificationCode: {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     $transaction: jest.fn(async (arg: unknown) => {
       if (Array.isArray(arg)) return Promise.all(arg);
       return (arg as (client: typeof tx) => Promise<unknown>)(tx);
@@ -115,6 +119,9 @@ function buildHarness() {
   const config = {
     get: jest.fn().mockReturnValue('https://app.example.com'),
   };
+  const notificationMail = {
+    sendLegacyPasswordRecoveryNotice: jest.fn().mockResolvedValue(undefined),
+  };
 
   const service = new PasswordlessAuthService(
     prisma as unknown as PrismaService,
@@ -124,9 +131,21 @@ function buildHarness() {
     limits as unknown as AuthRateLimitService,
     auth as unknown as AuthService,
     config as unknown as ConfigService,
+    notificationMail as unknown as MailService,
   );
 
-  return { service, prisma, tx, users, mail, limits, methods, auth, config };
+  return {
+    service,
+    prisma,
+    tx,
+    users,
+    mail,
+    notificationMail,
+    limits,
+    methods,
+    auth,
+    config,
+  };
 }
 
 function grantRow(overrides: Record<string, unknown> = {}) {
@@ -137,6 +156,7 @@ function grantRow(overrides: Record<string, unknown> = {}) {
     userId: null,
     method: 'EMAIL_LINK',
     browserNonceHash: 'nonce-hash',
+    legacyPasswordRecovery: false,
     returnPath: null,
     consumedAt: null,
     expiresAt: new Date(Date.now() + 600_000),
@@ -384,6 +404,128 @@ describe('PasswordlessAuthService.finalize reviewer refusal', () => {
   });
 });
 
+describe('PasswordlessAuthService.confirmLink legacy recovery', () => {
+  it('recovers an unverified legacy password, preserves the audit, notifies by email and marks the profile grant', async () => {
+    const { service, prisma, auth, notificationMail } = buildHarness();
+    const linkToken = 'legacy-link-token-value-long-enough';
+    const user = {
+      id: 'legacy-user',
+      email: 'legacy@example.com',
+      fullName: 'Legacy User',
+      role: 'STUDENT',
+      isActive: true,
+      isEmailVerified: false,
+      isAnatomyReviewer: false,
+      passwordLoginEnabled: true,
+      profileCompletedAt: new Date(),
+      sessionVersion: 1,
+    };
+    prisma.authChallenge.findUnique.mockResolvedValue({
+      id: 'legacy-challenge-identifier',
+      purpose: 'LOGIN',
+      email: user.email,
+      userId: user.id,
+      linkTokenHash: sha256(linkToken),
+      browserNonceHash: sha256('browser-nonce-value-long-enough'),
+      returnPath: null,
+      consumedAt: null,
+      supersededAt: null,
+      attempts: 0,
+      createdAt: new Date(),
+      expiresAt: new Date(Date.now() + 10 * 60_000),
+    });
+    prisma.authChallenge.updateMany.mockResolvedValue({ count: 1 });
+    prisma.user.findUnique.mockResolvedValue(user);
+    prisma.enrollmentGrant.create.mockResolvedValue({});
+    const notice = notificationMail.sendLegacyPasswordRecoveryNotice;
+    notice.mockClear();
+
+    const completion = await service.confirmLink(
+      'legacy-challenge-identifier',
+      linkToken,
+    );
+
+    expect(completion).toMatchObject({
+      next: 'complete_profile',
+      recoveredLegacyPassword: true,
+    });
+    expect(notice).toHaveBeenCalledWith('legacy@example.com');
+    const recoveryCalls = prisma.user.update.mock.calls as Array<
+      [{ data: Record<string, unknown> }]
+    >;
+    expect(recoveryCalls[0][0].data).toMatchObject({
+      passwordLoginEnabled: false,
+      isEmailVerified: true,
+      sessionVersion: { increment: 1 },
+    });
+    const audits = prisma.auditLog.create.mock.calls as Array<
+      [{ data: { action: string } }]
+    >;
+    expect(audits.map((call) => call[0].data.action)).toContain(
+      'AUTH_PREHIJACK_RECOVERED',
+    );
+    const grantCalls = prisma.enrollmentGrant.create.mock.calls as Array<
+      [{ data: Record<string, unknown> }]
+    >;
+    expect(grantCalls[0][0].data).toMatchObject({
+      legacyPasswordRecovery: true,
+      userId: 'legacy-user',
+    });
+    expect(auth.issueSession).not.toHaveBeenCalled();
+  });
+
+  it('keeps recovery available and audits an SMTP failure', async () => {
+    const { service, prisma, notificationMail } = buildHarness();
+    const linkToken = 'legacy-link-token-value-long-enough';
+    prisma.authChallenge.findUnique.mockResolvedValue({
+      id: 'legacy-challenge-identifier',
+      purpose: 'LOGIN',
+      email: 'legacy@example.com',
+      userId: 'legacy-user',
+      linkTokenHash: sha256(linkToken),
+      browserNonceHash: sha256('browser-nonce-value-long-enough'),
+      returnPath: null,
+      consumedAt: null,
+      supersededAt: null,
+      attempts: 0,
+      createdAt: new Date(),
+      expiresAt: new Date(Date.now() + 10 * 60_000),
+    });
+    prisma.authChallenge.updateMany.mockResolvedValue({ count: 1 });
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'legacy-user',
+      email: 'legacy@example.com',
+      fullName: 'Legacy User',
+      role: 'STUDENT',
+      isActive: true,
+      isEmailVerified: false,
+      isAnatomyReviewer: false,
+      passwordLoginEnabled: true,
+      profileCompletedAt: new Date(),
+      sessionVersion: 1,
+    });
+    notificationMail.sendLegacyPasswordRecoveryNotice.mockRejectedValue(
+      new Error('SMTP unavailable'),
+    );
+
+    await expect(
+      service.confirmLink('legacy-challenge-identifier', linkToken),
+    ).resolves.toMatchObject({
+      next: 'complete_profile',
+      recoveredLegacyPassword: true,
+    });
+    const audits = prisma.auditLog.create.mock.calls as Array<
+      [{ data: { action: string } }]
+    >;
+    expect(audits.map((call) => call[0].data.action)).toEqual(
+      expect.arrayContaining([
+        'AUTH_PREHIJACK_RECOVERED',
+        'AUTH_PREHIJACK_NOTICE_FAILED',
+      ]),
+    );
+  });
+});
+
 describe('PasswordlessAuthService.completeProfile', () => {
   function profileHarness() {
     const harness = buildHarness();
@@ -535,6 +677,43 @@ describe('PasswordlessAuthService.completeProfile', () => {
       fullName: PROFILE.fullName,
       isEmailVerified: true,
     });
+  });
+
+  it('returns the recovery notice only for a grant created by legacy recovery', async () => {
+    const { service, tx, prisma } = profileHarness();
+    const grant = grantRow({
+      userId: 'user-1',
+      legacyPasswordRecovery: true,
+    });
+    prisma.enrollmentGrant.findFirst.mockResolvedValue(grant);
+    tx.enrollmentGrant.findFirst.mockResolvedValue(grant);
+    tx.user.findUnique.mockResolvedValue({ id: 'user-1' });
+    tx.$queryRaw.mockResolvedValue([
+      { id: 'user-1', role: 'STUDENT', isActive: true },
+    ]);
+    tx.user.update.mockResolvedValue({
+      id: 'user-1',
+      email: 'student@example.com',
+      fullName: PROFILE.fullName,
+      role: 'STUDENT',
+    });
+
+    const recovered = await service.completeProfile(GRANT_TOKEN, PROFILE);
+
+    expect(recovered).toMatchObject({
+      next: 'signed_in',
+      recoveredLegacyPassword: true,
+    });
+
+    // An ordinary passwordless signup keeps the same grant shape but must not
+    // claim that a password was disabled.
+    const ordinaryGrant = grantRow({ userId: 'user-1' });
+    prisma.enrollmentGrant.findFirst.mockResolvedValue(ordinaryGrant);
+    tx.enrollmentGrant.findFirst.mockResolvedValue(ordinaryGrant);
+
+    const ordinary = await service.completeProfile(GRANT_TOKEN, PROFILE);
+
+    expect(ordinary).not.toHaveProperty('recoveredLegacyPassword');
   });
 
   it('maps a create race to a conflict', async () => {

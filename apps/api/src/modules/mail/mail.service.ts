@@ -143,6 +143,31 @@ export class MailService {
     });
   }
 
+  async sendLegacyPasswordRecoveryNotice(to: string): Promise<void> {
+    const appName = this.config.get<string>('APP_NAME') ?? 'Lor Mentor';
+    const college =
+      this.config.get<string>('COLLEGE_NAME') ?? 'Lorcan Medical College';
+
+    await this.sendMail({
+      to,
+      subject: `Secure your ${appName} account`,
+      text:
+        `We signed you in to ${appName}.\n\n` +
+        `Your old password was disabled because it had not been verified. Set a new one in Profile before using password sign-in again.\n\n` +
+        `If you did not request this sign-in, contact the college support team.\n\n` +
+        `${college}`,
+      html: `
+        <div style="font-family:Arial,Helvetica,sans-serif;line-height:1.5;color:#0f172a;max-width:520px">
+          <h2 style="margin:0 0 12px">Secure your ${escapeHtml(appName)} account</h2>
+          <p>We signed you in. Your old password was disabled because it had not been verified.</p>
+          <p>Set a new password in Profile before using password sign-in again.</p>
+          <p style="font-size:13px;color:#64748b">If you did not request this sign-in, contact the college support team.</p>
+          <p style="font-size:13px;color:#64748b">${escapeHtml(college)}</p>
+        </div>
+      `,
+    });
+  }
+
   async sendPasswordReset(to: string, resetUrl: string): Promise<void> {
     const appName = this.config.get<string>('APP_NAME') ?? 'Lor Mentor';
     const college =

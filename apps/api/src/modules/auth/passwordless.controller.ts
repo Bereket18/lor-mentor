@@ -30,8 +30,14 @@ import {
 } from '../../common/auth-cookie-names';
 import { writeSessionCookies } from '../../common/session-cookies';
 import { AuthRateLimitService } from './auth-rate-limit.service';
-import { PasswordlessAuthService, type AuthCompletion } from './passwordless.service';
-import { GoogleAuthService, OAUTH_TRANSACTION_TTL_MS } from './google-auth.service';
+import {
+  PasswordlessAuthService,
+  type AuthCompletion,
+} from './passwordless.service';
+import {
+  GoogleAuthService,
+  OAUTH_TRANSACTION_TTL_MS,
+} from './google-auth.service';
 import {
   CompleteProfileDto,
   EmailCodeDto,
@@ -160,7 +166,8 @@ export class PasswordlessController {
     await this.limits.enforceRequest(req, 'google:start', {
       ip: { limit: GOOGLE_START_IP_PER_MINUTE, windowMs: WINDOW_MINUTE_MS },
     });
-    const { authorizationUrl, browserNonce } = await this.google.start(returnTo);
+    const { authorizationUrl, browserNonce } =
+      await this.google.start(returnTo);
     res.cookie(
       this.oauthCookie(),
       browserNonce,
@@ -201,7 +208,10 @@ export class PasswordlessController {
       return await this.finish(req, completion, res);
     } finally {
       // The transaction is single-use; its binding cookie is useless either way.
-      res.clearCookie(this.oauthCookie(), clearedAuthCookieOptions(this.config));
+      res.clearCookie(
+        this.oauthCookie(),
+        clearedAuthCookieOptions(this.config),
+      );
     }
   }
 
@@ -377,7 +387,10 @@ export class PasswordlessController {
     @Res({ passthrough: true }) res: Response,
   ) {
     await this.limits.enforceRequest(req, 'profile:complete', {
-      ip: { limit: PROFILE_IP_PER_TEN_MINUTES, windowMs: WINDOW_TEN_MINUTES_MS },
+      ip: {
+        limit: PROFILE_IP_PER_TEN_MINUTES,
+        windowMs: WINDOW_TEN_MINUTES_MS,
+      },
     });
     await this.limits.enforceGrant(
       req,
@@ -405,7 +418,10 @@ export class PasswordlessController {
   ) {
     // The proof has been consumed either way, so the transient cookies are
     // useless from here on.
-    res.clearCookie(this.challengeCookie(), clearedAuthCookieOptions(this.config));
+    res.clearCookie(
+      this.challengeCookie(),
+      clearedAuthCookieOptions(this.config),
+    );
 
     if (completion.next === 'signed_in') {
       // P1-6/P1-7: end the session this browser arrived with before writing
@@ -426,6 +442,9 @@ export class PasswordlessController {
         next: 'signed_in' as const,
         redirectTo: completion.redirectTo,
         user: completion.user,
+        ...(completion.recoveredLegacyPassword
+          ? { recoveredLegacyPassword: true as const }
+          : {}),
         ...(switchedAccount ? { switchedAccount: true } : {}),
       };
     }
@@ -439,6 +458,9 @@ export class PasswordlessController {
     return {
       next: 'complete_profile' as const,
       redirectTo: completion.redirectTo,
+      ...(completion.recoveredLegacyPassword
+        ? { recoveredLegacyPassword: true as const }
+        : {}),
     };
   }
 }

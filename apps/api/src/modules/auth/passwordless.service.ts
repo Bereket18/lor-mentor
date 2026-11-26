@@ -17,6 +17,7 @@ import { UsersService } from '../users/users.service';
 import { normalizeEmail } from '../../common/normalize-email';
 import { AuthMethodsConfig } from './auth-methods.config';
 import { AuthMailService } from './auth-mail.service';
+import type { MailService } from '../mail/mail.service';
 import { AuthRateLimitService } from './auth-rate-limit.service';
 import { AuthService } from './auth.service';
 import {
@@ -52,12 +53,16 @@ export type AuthCompletion =
       redirectTo: string;
       session: { accessToken: string; refreshToken: string };
       user: { id: string; email: string; fullName: string; role: string };
+      /** Present only when this was a legacy unverified-password recovery. */
+      recoveredLegacyPassword?: true;
     }
   | {
       next: 'complete_profile';
       redirectTo: string;
       /** Plaintext grant token; the controller stores it in an HttpOnly cookie. */
       grantToken: string;
+      /** Present only when the old unverified password was disabled. */
+      recoveredLegacyPassword?: true;
     };
 
 /** Public result of starting or resending a challenge. */
@@ -108,6 +113,7 @@ export class PasswordlessAuthService {
     private readonly limits: AuthRateLimitService,
     private readonly auth: AuthService,
     private readonly config: ConfigService,
+    private readonly notificationMail: MailService,
   ) {}
 
   /** Public method flags. Never account-dependent. */
@@ -741,7 +747,17 @@ export class PasswordlessAuthService {
       method: grant.method,
     });
 
-    return this.signedIn(user, grant.method, grant.returnPath);
+    const completion = await this.signedIn(
+      user,
+      grant.method,
+      grant.returnPath,
+    );
+    return {
+      ...completion,
+      ...(grant.legacyPasswordRecovery
+        ? { recoveredLegacyPassword: true as const }
+        : {}),
+    };
   }
 
   // ── Internals ───────────────────────────────────────────────────
@@ -995,16 +1011,29 @@ export class PasswordlessAuthService {
       await this.audit('AUTH_PREHIJACK_RECOVERED', user.id, {
         method: 'EMAIL_LINK',
       });
+      try {
+        await this.notificationMail.sendLegacyPasswordRecoveryNotice(
+          user.email,
+        );
+      } catch {
+        // Recovery is already committed and must proceed even if SMTP is down.
+        // Keep the event in the audit log without including the email or secrets.
+        await this.audit('AUTH_PREHIJACK_NOTICE_FAILED', user.id, {
+          method: 'EMAIL_LINK',
+        });
+      }
       const grantToken = await this.issueGrant({
         email: user.email,
         userId: user.id,
         method: 'EMAIL_LINK',
         returnPath: challenge.returnPath ?? undefined,
+        legacyPasswordRecovery: true,
       });
       return {
         next: 'complete_profile',
         redirectTo: '/complete-profile',
         grantToken,
+        recoveredLegacyPassword: true,
       };
     }
 
@@ -1164,6 +1193,7 @@ export class PasswordlessAuthService {
     method: AuthMethod;
     returnPath?: string;
     googleSubject?: string | null;
+    legacyPasswordRecovery?: boolean;
   }): Promise<string> {
     const token = randomToken(32);
     await this.prisma.enrollmentGrant.create({
@@ -1175,6 +1205,7 @@ export class PasswordlessAuthService {
         method: input.method,
         googleSubject: input.googleSubject ?? null,
         browserNonceHash: sha256(token),
+        legacyPasswordRecovery: input.legacyPasswordRecovery ?? false,
         returnPath: input.returnPath ?? null,
         expiresAt: new Date(Date.now() + ENROLLMENT_TTL_MS),
       },

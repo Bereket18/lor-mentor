@@ -326,17 +326,18 @@ model AuthIdentity {
 // account. It is not an access token: it cannot call ordinary endpoints, and
 // the only mutation it authorises is creating one STUDENT profile.
 model EnrollmentGrant {
-  id               String     @id
-  tokenHash        String     @unique
-  email            String
-  userId           String?
-  method           AuthMethod
-  googleSubject    String?
-  browserNonceHash String
-  returnPath       String?
-  expiresAt        DateTime
-  consumedAt       DateTime?
-  createdAt        DateTime   @default(now())
+  id                     String     @id
+  tokenHash              String     @unique
+  email                  String
+  userId                 String?
+  method                 AuthMethod
+  googleSubject          String?
+  browserNonceHash       String
+  legacyPasswordRecovery Boolean    @default(false)
+  returnPath             String?
+  expiresAt              DateTime
+  consumedAt             DateTime?
+  createdAt              DateTime   @default(now())
 
   user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
 

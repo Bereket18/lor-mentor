@@ -4,6 +4,7 @@ import type { UsersService } from '../users/users.service';
 import type { AuthMailService } from './auth-mail.service';
 import type { AuthRateLimitService } from './auth-rate-limit.service';
 import type { AuthService } from './auth.service';
+import type { MailService } from '../mail/mail.service';
 import type { AuthMethodsConfig } from './auth-methods.config';
 import type { ConfigService } from '@nestjs/config';
 import { PasswordlessAuthService } from './passwordless.service';
@@ -115,7 +116,12 @@ function buildHarness() {
     methods as unknown as AuthMethodsConfig,
     limits as unknown as AuthRateLimitService,
     auth as unknown as AuthService,
-    { get: jest.fn().mockReturnValue('https://app.example.com') } as unknown as ConfigService,
+    {
+      get: jest.fn().mockReturnValue('https://app.example.com'),
+    } as unknown as ConfigService,
+    {
+      sendLegacyPasswordRecoveryNotice: jest.fn().mockResolvedValue(undefined),
+    } as unknown as MailService,
   );
 
   return { service, prisma, tx, users, mail, limits };
@@ -136,15 +142,15 @@ describe('PasswordlessAuthService canary redaction', () => {
     const started = await service.startEmail(CANARY_EMAIL, '/dashboard');
 
     // The secret exists exactly once: on the encrypted mail payload.
-    const payload = (mail.enqueue.mock.calls as Array<[Record<string, string>]>)[0][0];
+    const payload = (
+      mail.enqueue.mock.calls as Array<[Record<string, string>]>
+    )[0][0];
     expect(payload.to).toBe(CANARY_EMAIL);
     const code = payload.code;
     const link = payload.confirmationLink;
     expect(code).toMatch(/^\d{6}$/);
     expect(link).toContain('token=');
-    const linkToken = decodeURIComponent(
-      link.split('token=')[1] ?? '',
-    );
+    const linkToken = decodeURIComponent(link.split('token=')[1] ?? '');
     expect(linkToken.length).toBeGreaterThan(20);
 
     // Non-vacuous: the payload really carries the secrets we now search for.
@@ -202,7 +208,9 @@ describe('PasswordlessAuthService canary redaction', () => {
     expect(logs.lines.join('\n')).not.toContain(CANARY_ADMIN_EMAIL);
 
     // The decoy still enqueues, so the payload is the only holder of the secret.
-    const payload = (mail.enqueue.mock.calls as Array<[Record<string, string>]>)[0][0];
+    const payload = (
+      mail.enqueue.mock.calls as Array<[Record<string, string>]>
+    )[0][0];
     expect(payload.deliverable).toBe(false);
   });
 
@@ -301,7 +309,9 @@ describe('PasswordlessAuthService canary redaction', () => {
 
     expect(failure).toBeInstanceOf(BadRequestException);
     expect((failure as BadRequestException).message).toBe(PROOF_FAILED_MESSAGE);
-    expect((failure as BadRequestException).message).not.toContain(CANARY_EMAIL);
+    expect((failure as BadRequestException).message).not.toContain(
+      CANARY_EMAIL,
+    );
     expect(prisma.authChallenge.updateMany).not.toHaveBeenCalled();
     expect(prisma.auditLog.create).not.toHaveBeenCalled();
     const logBlob = logs.lines.join('\n');
@@ -338,7 +348,8 @@ describe('AuthMailProcessor canary redaction', () => {
       purpose: 'LOGIN',
     };
     const mail = {
-      sendAuthSignIn: overrides.sendAuthSignIn ?? jest.fn().mockResolvedValue(undefined),
+      sendAuthSignIn:
+        overrides.sendAuthSignIn ?? jest.fn().mockResolvedValue(undefined),
     };
     const crypto = { decrypt: jest.fn().mockReturnValue(payload) };
     const prisma = { auditLog: { create: jest.fn().mockResolvedValue({}) } };

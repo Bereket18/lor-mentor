@@ -37,14 +37,22 @@ export type PasswordlessCompletion =
       next: "signed_in";
       redirectTo: string;
       user: PasswordlessUser;
+      /** Present only when the old unverified password was disabled. */
+      recoveredLegacyPassword?: true;
       /** The browser held a different account's session; it was revoked. */
       switchedAccount?: true;
     }
-  | { next: "complete_profile"; redirectTo: string };
+  | {
+      next: "complete_profile";
+      redirectTo: string;
+      /** Present only when the old unverified password was disabled. */
+      recoveredLegacyPassword?: true;
+    };
 
 export interface ProfileCompletionStatus {
   email: string;
   existingAccount: boolean;
+  recoveredLegacyPassword: boolean;
   expiresAt: string;
 }
 
