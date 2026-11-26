@@ -58,6 +58,8 @@ Conditionally required:
 | Docker Compose deploy | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` |
 | Split-host deploy (web ≠ api hostname) | `COOKIE_DOMAIN` |
 | Running the seed | `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD` |
+| `AUTH_EMAIL_LINK_ENABLED=true` | `AUTH_CODE_PEPPER`, `AUTH_RATE_KEY_SECRET`, `AUTH_TRANSIENT_ENCRYPTION_KEY` (each 32+ chars, all different) and the four `SMTP_*` values |
+| `AUTH_GOOGLE_ENABLED=true` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AUTH_TRANSIENT_ENCRYPTION_KEY` |
 
 ---
 
@@ -139,9 +141,38 @@ versa) locks the API out of its own database.
 | `JWT_REFRESH_SECRET` | Signs 7-day refresh tokens | R | S | A second `openssl rand -hex 48` | **Must differ** |
 | `JWT_ACCESS_EXPIRES_IN` | Access-token lifetime | O (15m) | S | Your policy | Same |
 | `JWT_REFRESH_EXPIRES_IN` | Refresh-token lifetime | O (7d) | S | Your policy | Same |
+| `AUTH_EMAIL_LINK_ENABLED` | Emailed link plus six-digit code sign-in | O (`false`) | S | `true` only after SMTP delivery is verified here | Normally `false` |
+| `AUTH_GOOGLE_ENABLED` | Google/OIDC sign-in | O (`false`) | S | `true` only when the Google client below is configured | Normally `false` |
+| `AUTH_CODE_PEPPER` | Peppers the HMAC wrapped around every stored six-digit code | R when email sign-in is on | S | `openssl rand -hex 32` | **Must differ** |
+| `AUTH_RATE_KEY_SECRET` | Keys the address HMACs in rate-limit bookkeeping | R when email sign-in is on | S | A second `openssl rand -hex 32` | **Must differ** |
+| `AUTH_TRANSIENT_ENCRYPTION_KEY` | Encrypts queued sign-in mail and seals OAuth transactions | R when either flag is on | S | A third `openssl rand -hex 32` | **Must differ** |
+| `GOOGLE_CLIENT_ID` | OAuth 2.0 web client identifier | R when Google sign-in is on | S | Google Cloud console → APIs & Services → Credentials | Separate client per environment |
+| `GOOGLE_CLIENT_SECRET` | OAuth 2.0 web client secret | R when Google sign-in is on | S | Google Cloud console → Credentials | Separate client per environment |
+| `GOOGLE_REDIRECT_URI` | Where Google returns the authorisation code | O | S | `https://<web-host>/auth/google/callback` | Same shape, different host |
 
 Anyone holding `JWT_ACCESS_SECRET` can forge an administrator session. These two
 values are the most sensitive in the file.
+
+The passwordless feature adds **four** secrets: the three generated values above
+and `GOOGLE_CLIENT_SECRET`. They are independent by design and the API refuses
+to boot if `AUTH_CODE_PEPPER`, `AUTH_RATE_KEY_SECRET` and
+`AUTH_TRANSIENT_ENCRYPTION_KEY` are equal — each protects a different thing
+(code hashing, rate-limit keys, queued mail/OAuth state), so one leak must not
+weaken the others. Rotating `AUTH_TRANSIENT_ENCRYPTION_KEY` abandons any queued
+sign-in mail and in-flight OAuth transaction; see
+[90-SECRET-ROTATION.md](90-SECRET-ROTATION.md) step 3 for the effects, and
+[91-CREDENTIAL-REPLACEMENT.md](91-CREDENTIAL-REPLACEMENT.md) §4.15/§4.16 for a
+fresh Google client and replacement values.
+
+The API deletes expired passwordless rows **hourly in-process**
+(`AuthCleanupService`, advisory-locked so only one instance sweeps). An operator
+can run the same predicate on demand:
+
+```bash
+cd apps/api
+npm run auth:cleanup             # dry run: counts what would be deleted
+npm run auth:cleanup -- --apply  # delete
+```
 
 ### Email (SMTP / Resend)
 
@@ -313,6 +344,16 @@ than starting with a bad configuration:
 - `COMPANY_BANK_ACCOUNTS` entries: at least 8 digits each.
 - `RECEIPT_VERIFIER_TIMEOUT_MS`: integer 5000–120000.
 - `TRUST_PROXY`: a non-negative integer (proxy hops) or a comma-separated list of trusted proxy IPs/CIDRs/named ranges (`loopback`, `linklocal`, `uniquelocal`) if set.
+- `AUTH_EMAIL_LINK_ENABLED` / `AUTH_GOOGLE_ENABLED`: strict `true`/`false` (empty
+  is treated as off).
+- When `AUTH_EMAIL_LINK_ENABLED=true`: `AUTH_CODE_PEPPER`,
+  `AUTH_RATE_KEY_SECRET` and `AUTH_TRANSIENT_ENCRYPTION_KEY` are each ≥ 32
+  characters, not placeholders, and pairwise **distinct**; `SMTP_HOST`,
+  `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM` are present outside production.
+- When `AUTH_GOOGLE_ENABLED=true`: `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
+  are present and not placeholders; `AUTH_TRANSIENT_ENCRYPTION_KEY` is ≥ 32
+  characters and not a placeholder; an explicit `GOOGLE_REDIRECT_URI` is an
+  absolute URL and HTTPS in production.
 
 The web app validates `NEXT_PUBLIC_API_URL` separately, in its own process, at
 **build** time (`next.config.ts`) and **request** time (`/api/proxy`) — see §3.
@@ -338,7 +379,15 @@ openssl rand -hex 48   # JWT_ACCESS_SECRET
 openssl rand -hex 48   # JWT_REFRESH_SECRET
 openssl rand -hex 24   # RECEIPT_VERIFIER_TOKEN
 openssl rand -hex 24   # POSTGRES_PASSWORD
+openssl rand -hex 32   # AUTH_CODE_PEPPER
+openssl rand -hex 32   # AUTH_RATE_KEY_SECRET   (a different value)
+openssl rand -hex 32   # AUTH_TRANSIENT_ENCRYPTION_KEY   (a third value)
 ```
+
+`GOOGLE_CLIENT_SECRET` is not generated: it comes from the Google Cloud console
+(§4.15 of [91-CREDENTIAL-REPLACEMENT.md](91-CREDENTIAL-REPLACEMENT.md)). The
+three `AUTH_*` values are generated like any other secret and must be distinct
+from one another and from the JWT and SMTP secrets.
 
 - Store every generated value in the college's password manager, not in chat,
   tickets or email.
@@ -356,6 +405,8 @@ Same key set. Different values for:
 - JWT secrets
 - `RECEIPT_VERIFIER_TOKEN`
 - Chapa keys (test vs live)
+- The three `AUTH_*` secrets and the Google OAuth client (`GOOGLE_CLIENT_ID` /
+  `GOOGLE_CLIENT_SECRET`) — never share a value between environments
 
 Everything else is normally identical. Never weaken security settings for
 staging — the soak exists to exercise the production configuration.

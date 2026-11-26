@@ -25,6 +25,10 @@ a password manager or the deployment secret store.
 | `CHAPA_WEBHOOK_SECRET` | Webhook signature verification | Chapa dashboard | Old webhook signature is rejected |
 | `RECEIPT_VERIFIER_TOKEN` | API ↔ Python receipt verifier | Generate locally; set on both services | Verifier calls fail until both sides match |
 | `GEMINI_API_KEY` | AI tutor / PDF→AI generation | Google AI Studio | AI calls fail until updated |
+| `AUTH_CODE_PEPPER` | Passwordless code hashing | Generate locally | All pending sign-in codes and links stop working; existing sessions are unaffected |
+| `AUTH_RATE_KEY_SECRET` | Keys address HMACs in rate-limit bookkeeping | Generate locally | Rate-limit budgets re-key and effectively reset; sessions are unaffected |
+| `AUTH_TRANSIENT_ENCRYPTION_KEY` | Encrypts queued sign-in mail and seals OAuth transactions | Generate locally | Queued sign-in mail and in-flight OAuth sign-ins fail; users simply start again |
+| `GOOGLE_CLIENT_SECRET` | Google authorization-code exchange | Google Cloud console | The old secret stops working once Google revokes it; Google sign-in fails until the env matches |
 | Super-admin password | Initial super-admin account | App password change (`PATCH /users/me/password`) or reset flow | Old password stops working |
 | Any other production secret | `.env.production` / compose / tunnel / Sentry | Corresponding provider | Depends on the service |
 
@@ -32,6 +36,11 @@ a password manager or the deployment secret store.
 Changing it after the account exists does **not** change the user's password.
 Use the in-app password change or a one-off password-hash update for the
 existing super-admin account.
+
+The three `AUTH_*` secrets and `GOOGLE_CLIENT_SECRET` are the passwordless
+sign-in secrets. The other three are independent by design — a build that reuses
+one value fails at boot — so generate three different values and never reuse a
+JWT or SMTP secret for them.
 
 ## 2. Before you start
 
@@ -68,6 +77,11 @@ node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
 
 # Database password (32 random bytes, URL-safe)
 node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+
+# Passwordless sign-in secrets (32 random bytes -> 64 hex chars each)
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"  # AUTH_CODE_PEPPER
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"  # AUTH_RATE_KEY_SECRET
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"  # AUTH_TRANSIENT_ENCRYPTION_KEY
 ```
 
 Generate **different** values for access and refresh. Never reuse a value
@@ -132,7 +146,46 @@ Verify:
 - Use an old refresh token; expect `401`.
 - Log out and confirm the refresh cookie is cleared.
 
-### Step 3 — Resend / SMTP key
+### Step 3 — Passwordless sign-in secrets
+
+Rotate these only when email-link or Google sign-in is enabled. Each one is
+independent, so rotate all three together and keep them distinct:
+
+```dotenv
+AUTH_CODE_PEPPER=<new value>
+AUTH_RATE_KEY_SECRET=<new value>
+AUTH_TRANSIENT_ENCRYPTION_KEY=<new value>
+```
+
+Effects, in order of how noticeable they are:
+
+- `AUTH_TRANSIENT_ENCRYPTION_KEY` makes every item already queued for delivery
+  undecryptable and invalidates in-flight OAuth transactions. Users who were
+  mid-sign-in simply start again; rotate when traffic is low.
+- `AUTH_CODE_PEPPER` invalidates every pending code and link. Existing sessions
+  and passwords are untouched.
+- `AUTH_RATE_KEY_SECRET` re-keys the address HMACs, so the per-address budgets
+  effectively reset for the current window. This is safe; it only means an
+  address could burst once immediately after the rotation.
+
+Then purge rows the rotation leaves behind now, rather than waiting for the
+hourly sweep. The API runs the same sweep automatically every hour, and this
+command is the manual equivalent (backup first, and note it deletes rows older
+than the retention windows, not fresh ones):
+
+```bash
+cd apps/api
+npm run auth:cleanup             # dry run: shows counts
+npm run auth:cleanup -- --apply  # delete
+```
+
+Verify after redeploy:
+
+- Request an email link and a code; both arrive and sign in.
+- Request a second link, then confirm the first is superseded.
+- If Google sign-in is enabled, complete one Google sign-in.
+
+### Step 4 — Resend / SMTP key
 
 Complete `RESEND-DOMAIN-VERIFICATION.md` first if the domain is not verified.
 Then:
@@ -144,7 +197,7 @@ Then:
 5. Confirm delivery in Resend and in the mailbox.
 6. Revoke the old Resend key.
 
-### Step 4 — Chapa keys
+### Step 5 — Chapa keys
 
 In the Chapa dashboard:
 
@@ -160,7 +213,7 @@ In the Chapa dashboard:
 Do not switch to live Chapa keys until the test-mode rotation and webhook
 checks pass.
 
-### Step 5 — Receipt-verifier token
+### Step 6 — Receipt-verifier token
 
 1. Generate a new token.
 2. Set `RECEIPT_VERIFIER_TOKEN` for **both** the API and the verifier service
@@ -169,7 +222,7 @@ checks pass.
 4. Confirm the verifier health endpoint and one extraction still work.
 5. Confirm a request with the old token is rejected.
 
-### Step 6 — Gemini API key
+### Step 7 — Gemini API key
 
 1. Create a new key in Google AI Studio.
 2. Update `GEMINI_API_KEY`.
@@ -178,7 +231,7 @@ checks pass.
 5. Upload a small PDF and confirm the AI job reaches `COMPLETED`.
 6. Delete/disable the old key in Google AI Studio.
 
-### Step 7 — Super-admin password
+### Step 8 — Super-admin password
 
 Use the logged-in account flow:
 
@@ -197,7 +250,7 @@ is fixed, or a one-off script that hashes the new password and updates the
 existing user. Do not rely on changing `SUPER_ADMIN_PASSWORD` in the env after
 the seed has run.
 
-### Step 8 — Other production secrets
+### Step 9 — Other production secrets
 
 Inventory `.env.production` and the compose file for any additional
 authenticating values, for example:
@@ -232,6 +285,9 @@ Run the verification checklist:
 - [ ] An old refresh token returns `401`.
 - [ ] Registration sends a verification email to a non-owner address.
 - [ ] Password reset sends and completes for a non-owner address.
+- [ ] Email-link sign-in and the six-digit code both complete (if enabled).
+- [ ] Google sign-in completes with the new client secret (if enabled).
+- [ ] `npm run auth:cleanup` dry run reports counts and `--apply` deletes only expired rows.
 - [ ] Chapa test-mode initialize returns a checkout URL.
 - [ ] A valid Chapa webhook is accepted; a tampered one returns `400`.
 - [ ] Verifier health is OK and one extraction succeeds.
