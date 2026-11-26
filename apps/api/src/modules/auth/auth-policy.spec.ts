@@ -11,8 +11,10 @@ import {
   codeDigest,
   hashChallengeCode,
   isAdminRole,
+  isPasswordOnlyAccount,
   isPlausibleEmail,
   isWellFormedAuthCode,
+  PASSWORD_ONLY_SESSION_MESSAGE,
   returnPathForRole,
   sanitizeReturnPath,
   verifyChallengeCode,
@@ -144,5 +146,27 @@ describe('input shape', () => {
     expect(isAdminRole('TEACHER')).toBe(false);
     expect(isAdminRole('STUDENT')).toBe(false);
     expect(isAdminRole(null)).toBe(false);
+  });
+
+  it('treats administrators and anatomy reviewers as password-only', () => {
+    expect(
+      isPasswordOnlyAccount({ role: 'ADMIN', isAnatomyReviewer: false }),
+    ).toBe(true);
+    expect(
+      isPasswordOnlyAccount({ role: 'SUPER_ADMIN', isAnatomyReviewer: false }),
+    ).toBe(true);
+    expect(
+      isPasswordOnlyAccount({ role: 'TEACHER', isAnatomyReviewer: true }),
+    ).toBe(true);
+    expect(
+      isPasswordOnlyAccount({ role: 'TEACHER', isAnatomyReviewer: false }),
+    ).toBe(false);
+    expect(
+      isPasswordOnlyAccount({ role: 'STUDENT', isAnatomyReviewer: true }),
+    ).toBe(true);
+    expect(isPasswordOnlyAccount({ role: 'STUDENT' })).toBe(false);
+    expect(PASSWORD_ONLY_SESSION_MESSAGE).toBe(
+      'This account must sign in with a password.',
+    );
   });
 });

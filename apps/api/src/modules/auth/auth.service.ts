@@ -17,7 +17,10 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { TokenDenylistService } from '../../common/redis/token-denylist.service';
 import { VerificationPurpose } from '@prisma/client';
 import { AuthMethod } from '@prisma/client';
-import { isAdminRole } from './auth-policy';
+import {
+  isPasswordOnlyAccount,
+  PASSWORD_ONLY_SESSION_MESSAGE,
+} from './auth-policy';
 import {
   CODE_TTL_MINUTES,
   CODE_TTL_MS,
@@ -474,10 +477,11 @@ export class AuthService {
     }
 
     const method = this.readMethod(presentedMethod);
-    if (method !== AuthMethod.PASSWORD && isAdminRole(user.role)) {
-      throw new UnauthorizedException(
-        'Administrators must sign in with a password.',
-      );
+    // Re-read the current role and reviewer flag: a promotion or a reviewer
+    // grant after sign-in must invalidate the passwordless session at the next
+    // refresh, not at token expiry.
+    if (method !== AuthMethod.PASSWORD && isPasswordOnlyAccount(user)) {
+      throw new UnauthorizedException(PASSWORD_ONLY_SESSION_MESSAGE);
     }
 
     return this.generateTokens(user, method);
@@ -495,12 +499,11 @@ export class AuthService {
     if (!user.isActive) {
       throw new UnauthorizedException('Your account has been deactivated');
     }
-    if (isAdminRole(user.role)) {
+    if (method !== AuthMethod.PASSWORD && isPasswordOnlyAccount(user)) {
       // Belt and braces: the caller refuses earlier, but a future call site
-      // must not be able to mint an admin passwordless session either.
-      throw new UnauthorizedException(
-        'Administrators must sign in with a password.',
-      );
+      // must not be able to mint a passwordless session for an administrator or
+      // an anatomy reviewer either.
+      throw new UnauthorizedException(PASSWORD_ONLY_SESSION_MESSAGE);
     }
     return this.generateTokens(user, method);
   }

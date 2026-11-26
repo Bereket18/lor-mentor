@@ -35,6 +35,7 @@ import {
   equalizeAuthTiming,
   hashChallengeCode,
   isAdminRole,
+  isPasswordOnlyAccount,
   isPlausibleEmail,
   isWellFormedAuthCode,
   randomToken,
@@ -142,6 +143,8 @@ export class PasswordlessAuthService {
     const returnPath = sanitizeReturnPath(returnTo);
     const user = await this.users.findByEmail(email);
     const admin = Boolean(user && isAdminRole(user.role));
+    const passwordOnly = Boolean(user && isPasswordOnlyAccount(user));
+    const reviewer = passwordOnly && !admin;
     const inactive = Boolean(user && !user.isActive);
 
     const recent = await this.prisma.authChallenge.findFirst({
@@ -167,19 +170,30 @@ export class PasswordlessAuthService {
     }
 
     const allowed = await this.mayIssue(email);
-    const deliverable = !admin && !inactive && allowed;
+    const deliverable = !passwordOnly && !inactive && allowed;
 
     if (admin) {
       await this.audit('AUTH_PASSWORDLESS_ADMIN_REFUSED', user!.id, {
         method: 'EMAIL_LINK',
       });
     }
+    if (reviewer) {
+      await this.audit('AUTH_PASSWORDLESS_REVIEWER_REFUSED', user!.id, {
+        method: 'EMAIL_LINK',
+      });
+    }
     if (!deliverable) {
       await this.audit('AUTH_EMAIL_SUPPRESSED', user?.id ?? null, {
         method: 'EMAIL_LINK',
-        reason: admin ? 'ADMIN' : inactive ? 'INACTIVE' : 'CAP',
+        reason: admin
+          ? 'ADMIN'
+          : reviewer
+            ? 'REVIEWER'
+            : inactive
+              ? 'INACTIVE'
+              : 'CAP',
       });
-      if (!admin && !inactive) {
+      if (!passwordOnly && !inactive) {
         // Kept for operators; the caller still receives the generic 202.
         this.logger.warn('Email challenge issuance cap reached');
       }
@@ -246,19 +260,32 @@ export class PasswordlessAuthService {
 
     const user = await this.users.findByEmail(challenge.email);
     const admin = Boolean(user && isAdminRole(user.role));
+    const passwordOnly = Boolean(user && isPasswordOnlyAccount(user));
+    const reviewer = passwordOnly && !admin;
     const inactive = Boolean(user && !user.isActive);
     const allowed = await this.mayIssue(challenge.email);
-    const deliverable = !admin && !inactive && allowed;
+    const deliverable = !passwordOnly && !inactive && allowed;
 
     if (admin) {
       await this.audit('AUTH_PASSWORDLESS_ADMIN_REFUSED', user!.id, {
         method: 'EMAIL_LINK',
       });
     }
+    if (reviewer) {
+      await this.audit('AUTH_PASSWORDLESS_REVIEWER_REFUSED', user!.id, {
+        method: 'EMAIL_LINK',
+      });
+    }
     if (!deliverable) {
       await this.audit('AUTH_EMAIL_SUPPRESSED', user?.id ?? null, {
         method: 'EMAIL_LINK',
-        reason: admin ? 'ADMIN' : inactive ? 'INACTIVE' : 'CAP',
+        reason: admin
+          ? 'ADMIN'
+          : reviewer
+            ? 'REVIEWER'
+            : inactive
+              ? 'INACTIVE'
+              : 'CAP',
       });
     }
 
@@ -565,16 +592,25 @@ export class PasswordlessAuthService {
         select: { id: true },
       });
 
-      let existing: { id: string; role: string; isActive: boolean } | null =
-        null;
+      let existing: {
+        id: string;
+        role: string;
+        isActive: boolean;
+        isAnatomyReviewer: boolean;
+      } | null = null;
       if (byEmail) {
         // Lock the row, then read the values from inside the lock. A role
         // promotion that is already committed is visible; one that is waiting
         // on this lock runs after the profile transaction.
         const rows = await tx.$queryRaw<
-          Array<{ id: string; role: string; isActive: boolean }>
+          Array<{
+            id: string;
+            role: string;
+            isActive: boolean;
+            isAnatomyReviewer: boolean;
+          }>
         >`
-          SELECT "id", "role"::text AS "role", "isActive"
+          SELECT "id", "role"::text AS "role", "isActive", "isAnatomyReviewer"
           FROM "User"
           WHERE "id" = ${byEmail.id}
           FOR UPDATE
@@ -590,7 +626,13 @@ export class PasswordlessAuthService {
             'This email address is no longer available. Start again.',
           );
         }
-        if (!existing.isActive || isAdminRole(existing.role)) {
+        if (
+          !existing.isActive ||
+          isPasswordOnlyAccount({
+            role: existing.role,
+            isAnatomyReviewer: existing.isAnatomyReviewer,
+          })
+        ) {
           throw new BadRequestException(
             'This account cannot finish profile setup. Start again or contact support.',
           );
@@ -913,10 +955,14 @@ export class PasswordlessAuthService {
       where: { email: challenge.email },
     });
 
-    if (user && isAdminRole(user.role)) {
-      await this.audit('AUTH_PASSWORDLESS_ADMIN_REFUSED', user.id, {
-        method: 'EMAIL_LINK',
-      });
+    if (user && isPasswordOnlyAccount(user)) {
+      await this.audit(
+        isAdminRole(user.role)
+          ? 'AUTH_PASSWORDLESS_ADMIN_REFUSED'
+          : 'AUTH_PASSWORDLESS_REVIEWER_REFUSED',
+        user.id,
+        { method: 'EMAIL_LINK' },
+      );
       throw new BadRequestException(PROOF_FAILED_MESSAGE);
     }
     if (user && !user.isActive) {
@@ -1049,10 +1095,14 @@ export class PasswordlessAuthService {
 
     if (identity) {
       const user = identity.user;
-      if (isAdminRole(user.role)) {
-        await this.audit('AUTH_PASSWORDLESS_ADMIN_REFUSED', user.id, {
-          method: 'GOOGLE',
-        });
+      if (isPasswordOnlyAccount(user)) {
+        await this.audit(
+          isAdminRole(user.role)
+            ? 'AUTH_PASSWORDLESS_ADMIN_REFUSED'
+            : 'AUTH_PASSWORDLESS_REVIEWER_REFUSED',
+          user.id,
+          { method: 'GOOGLE' },
+        );
         throw new BadRequestException(PROOF_FAILED_MESSAGE);
       }
       if (!user.isActive) {

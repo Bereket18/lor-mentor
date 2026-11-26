@@ -90,7 +90,11 @@ export const CODE_HASH_ROUNDS = 10;
  * Cookie names. Distinct per purpose so one cannot be presented as another.
  * The `__Host-` prefix is applied by `authCookieName()` in production.
  */
-export { CHALLENGE_BASE, ENROLLMENT_BASE, CSRF_BASE } from '../../common/auth-cookie-names';
+export {
+  CHALLENGE_BASE,
+  ENROLLMENT_BASE,
+  CSRF_BASE,
+} from '../../common/auth-cookie-names';
 
 /** Local paths a sign-in may return to. Exact match only, never a prefix. */
 export const POST_LOGIN_PATH_ALLOWLIST: readonly string[] = [
@@ -141,7 +145,11 @@ export function sha256(value: string): string {
  * enumerable, and bcrypt of `code` alone lets two challenges with the same code
  * share a hash.
  */
-export function codeDigest(challengeId: string, code: string, pepper: string): string {
+export function codeDigest(
+  challengeId: string,
+  code: string,
+  pepper: string,
+): string {
   return crypto
     .createHmac('sha256', pepper)
     .update(`${challengeId}:${code}`, 'utf8')
@@ -232,6 +240,26 @@ export function returnPathForRole(value: unknown, role: string): string {
 export function isAdminRole(role: string | null | undefined): boolean {
   return role === 'ADMIN' || role === 'SUPER_ADMIN';
 }
+
+/**
+ * Accounts that may only hold a password session.
+ *
+ * Administrators and anatomy reviewers have elevated rights over shared review
+ * material, so neither may enter through an email link or Google. This is the
+ * single predicate used when a challenge is issued, when a session is minted or
+ * refreshed, and on every authenticated request, so the rule cannot drift
+ * between those paths.
+ */
+export function isPasswordOnlyAccount(user: {
+  role: string | null | undefined;
+  isAnatomyReviewer?: boolean | null;
+}): boolean {
+  return isAdminRole(user.role) || user.isAnatomyReviewer === true;
+}
+
+/** One refusal for every passwordless attempt on a password-only account. */
+export const PASSWORD_ONLY_SESSION_MESSAGE =
+  'This account must sign in with a password.';
 
 // ── Request shape guards ──────────────────────────────────────────
 

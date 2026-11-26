@@ -192,6 +192,40 @@ describe('PasswordlessAuthService initiation', () => {
     );
   });
 
+  it('suppresses an anatomy reviewer and records the reviewer refusal', async () => {
+    const { service, prisma, tx, users, mail } = buildHarness();
+    users.findByEmail.mockResolvedValue({
+      id: 'reviewer-1',
+      role: 'TEACHER',
+      isActive: true,
+      isAnatomyReviewer: true,
+    });
+
+    const started = await service.startEmail('reviewer@example.com');
+
+    expect(started.browserNonce).toEqual(expect.any(String));
+    const createCalls = tx.authChallenge.create.mock.calls as Array<
+      [{ data: { deliverable: boolean; email: string } }]
+    >;
+    expect(createCalls[0][0].data).toMatchObject({
+      deliverable: false,
+      email: 'reviewer@example.com',
+    });
+    expect(mail.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ deliverable: false }),
+    );
+    const audits = prisma.auditLog.create.mock.calls as Array<
+      [{ data: { action: string; meta?: Record<string, unknown> } }]
+    >;
+    const actions = audits.map((call) => call[0].data.action);
+    expect(actions).toContain('AUTH_PASSWORDLESS_REVIEWER_REFUSED');
+    expect(actions).not.toContain('AUTH_PASSWORDLESS_ADMIN_REFUSED');
+    const suppressed = audits.find(
+      (call) => call[0].data.action === 'AUTH_EMAIL_SUPPRESSED',
+    );
+    expect(suppressed?.[0].data.meta).toMatchObject({ reason: 'REVIEWER' });
+  });
+
   it('marks an inactive account as non-deliverable without changing the response', async () => {
     const { service, users, mail } = buildHarness();
     users.findByEmail.mockResolvedValue({
@@ -265,6 +299,89 @@ describe('PasswordlessAuthService initiation', () => {
     expect(tx.authChallenge.create).not.toHaveBeenCalled();
     expect(mail.enqueue).not.toHaveBeenCalled();
   });
+
+  it('suppresses a resend for an anatomy reviewer who gained the flag later', async () => {
+    const { service, prisma, users, mail } = buildHarness();
+    const nonce = 'browser-nonce-value-long-enough';
+    prisma.authChallenge.findUnique.mockResolvedValue({
+      id: 'challenge-identifier-1',
+      purpose: 'SIGNUP',
+      email: 'reviewer@example.com',
+      userId: 'reviewer-1',
+      linkTokenHash: sha256('link-token-value-long-enough'),
+      browserNonceHash: sha256(nonce),
+      returnPath: null,
+      consumedAt: null,
+      supersededAt: null,
+      attempts: 0,
+      createdAt: new Date(Date.now() - 10 * 60_000),
+      expiresAt: new Date(Date.now() + 10 * 60_000),
+    });
+    // The grant that made this account a reviewer landed after the first email.
+    users.findByEmail.mockResolvedValue({
+      id: 'reviewer-1',
+      role: 'TEACHER',
+      isActive: true,
+      isAnatomyReviewer: true,
+    });
+
+    await service.resendEmail('challenge-identifier-1', nonce);
+
+    expect(mail.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ deliverable: false }),
+    );
+    const audits = prisma.auditLog.create.mock.calls as Array<
+      [{ data: { action: string; meta?: Record<string, unknown> } }]
+    >;
+    expect(audits.map((call) => call[0].data.action)).toContain(
+      'AUTH_PASSWORDLESS_REVIEWER_REFUSED',
+    );
+    const suppressed = audits.find(
+      (call) => call[0].data.action === 'AUTH_EMAIL_SUPPRESSED',
+    );
+    expect(suppressed?.[0].data.meta).toMatchObject({ reason: 'REVIEWER' });
+  });
+});
+
+describe('PasswordlessAuthService.finalize reviewer refusal', () => {
+  it('refuses a verified link when the account became a reviewer after issuance', async () => {
+    const { service, prisma, auth } = buildHarness();
+    const linkToken = 'link-token-value-long-enough';
+    prisma.authChallenge.findUnique.mockResolvedValue({
+      id: 'challenge-identifier-1',
+      purpose: 'SIGNUP',
+      email: 'reviewer@example.com',
+      userId: 'reviewer-1',
+      linkTokenHash: sha256(linkToken),
+      browserNonceHash: sha256('browser-nonce-value-long-enough'),
+      returnPath: null,
+      consumedAt: null,
+      supersededAt: null,
+      attempts: 0,
+      createdAt: new Date(),
+      expiresAt: new Date(Date.now() + 10 * 60_000),
+    });
+    prisma.authChallenge.updateMany.mockResolvedValue({ count: 1 });
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'reviewer-1',
+      email: 'reviewer@example.com',
+      role: 'TEACHER',
+      isActive: true,
+      isAnatomyReviewer: true,
+    });
+
+    await expect(
+      service.confirmLink('challenge-identifier-1', linkToken),
+    ).rejects.toThrow(BadRequestException);
+
+    expect(auth.issueSession).not.toHaveBeenCalled();
+    const audits = prisma.auditLog.create.mock.calls as Array<
+      [{ data: { action: string } }]
+    >;
+    expect(audits.map((call) => call[0].data.action)).toContain(
+      'AUTH_PASSWORDLESS_REVIEWER_REFUSED',
+    );
+  });
 });
 
 describe('PasswordlessAuthService.completeProfile', () => {
@@ -284,6 +401,30 @@ describe('PasswordlessAuthService.completeProfile', () => {
     tx.user.findUnique.mockResolvedValue({ id: 'admin-1' });
     tx.$queryRaw.mockResolvedValue([
       { id: 'admin-1', role: 'ADMIN', isActive: true },
+    ]);
+
+    await expect(service.completeProfile(GRANT_TOKEN, PROFILE)).rejects.toThrow(
+      BadRequestException,
+    );
+
+    expect(tx.user.update).not.toHaveBeenCalled();
+    expect(tx.user.create).not.toHaveBeenCalled();
+    expect(tx.enrollmentGrant.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses an anatomy reviewer before mutating the account or consuming the grant', async () => {
+    const { service, tx, prisma } = profileHarness();
+    const grant = grantRow({ userId: 'reviewer-1' });
+    prisma.enrollmentGrant.findFirst.mockResolvedValue(grant);
+    tx.enrollmentGrant.findFirst.mockResolvedValue(grant);
+    tx.user.findUnique.mockResolvedValue({ id: 'reviewer-1' });
+    tx.$queryRaw.mockResolvedValue([
+      {
+        id: 'reviewer-1',
+        role: 'TEACHER',
+        isActive: true,
+        isAnatomyReviewer: true,
+      },
     ]);
 
     await expect(service.completeProfile(GRANT_TOKEN, PROFILE)).rejects.toThrow(
@@ -545,6 +686,27 @@ describe('PasswordlessAuthService.completeGoogleSignIn', () => {
     );
   });
 
+  it('refuses a linked anatomy reviewer', async () => {
+    const { service, prisma } = buildHarness();
+    prisma.authIdentity.findUnique.mockResolvedValue({
+      user: linkedUser({
+        id: 'reviewer-1',
+        role: 'TEACHER',
+        isAnatomyReviewer: true,
+      }),
+    });
+
+    await expect(service.completeGoogleSignIn(IDENTITY)).rejects.toThrow(
+      BadRequestException,
+    );
+    const audits = prisma.auditLog.create.mock.calls as Array<
+      [{ data: { action: string } }]
+    >;
+    expect(audits.map((call) => call[0].data.action)).toContain(
+      'AUTH_PASSWORDLESS_REVIEWER_REFUSED',
+    );
+  });
+
   it('refuses a linked inactive account', async () => {
     const { service, prisma } = buildHarness();
     prisma.authIdentity.findUnique.mockResolvedValue({
@@ -569,7 +731,15 @@ describe('PasswordlessAuthService.completeGoogleSignIn', () => {
       grantToken: expect.any(String),
     });
     const createCalls = prisma.enrollmentGrant.create.mock.calls as Array<
-      [{ data: { method: string; googleSubject: string; userId: string | null } }]
+      [
+        {
+          data: {
+            method: string;
+            googleSubject: string;
+            userId: string | null;
+          };
+        },
+      ]
     >;
     expect(createCalls[0][0].data).toMatchObject({
       method: 'GOOGLE',
@@ -810,9 +980,9 @@ describe('PasswordlessAuthService.confirmLink attempts', () => {
     // The conditional UPDATE matched nothing: the budget is exhausted.
     prisma.authChallenge.updateMany.mockResolvedValue({ count: 0 });
 
-    await expect(
-      service.confirmLink(id, 'A'.repeat(43)),
-    ).rejects.toThrow(BadRequestException);
+    await expect(service.confirmLink(id, 'A'.repeat(43))).rejects.toThrow(
+      BadRequestException,
+    );
     // Rejected before the comparison, so no proof-failure audit is written.
     expect(prisma.auditLog.create).not.toHaveBeenCalled();
   });

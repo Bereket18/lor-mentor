@@ -117,6 +117,64 @@ describe('JwtStrategy session enforcement', () => {
   });
 });
 
+describe('JwtStrategy password-only accounts', () => {
+  it('rejects a passwordless session for an anatomy reviewer', async () => {
+    const strategy = makeStrategy({
+      ...baseUser,
+      role: 'TEACHER',
+      isAnatomyReviewer: true,
+    });
+
+    await expect(
+      strategy.validate({
+        sub: 'user-1',
+        email: 'x',
+        role: 'TEACHER',
+        ver: 3,
+        am: 'GOOGLE',
+      }),
+    ).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('accepts a password session for an anatomy reviewer', async () => {
+    const strategy = makeStrategy({
+      ...baseUser,
+      role: 'TEACHER',
+      isAnatomyReviewer: true,
+    });
+
+    await expect(
+      strategy.validate({
+        sub: 'user-1',
+        email: 'x',
+        role: 'TEACHER',
+        ver: 3,
+        am: 'PASSWORD',
+      }),
+    ).resolves.toMatchObject({ id: 'user-1', isAnatomyReviewer: true });
+  });
+
+  it('rejects a session minted before the reviewer flag was turned on', async () => {
+    // The token carries no reviewer claim. The row is re-read on every request,
+    // so the new flag is what governs access.
+    const strategy = makeStrategy({
+      ...baseUser,
+      role: 'TEACHER',
+      isAnatomyReviewer: true,
+    });
+
+    await expect(
+      strategy.validate({
+        sub: 'user-1',
+        email: 'x',
+        role: 'TEACHER',
+        ver: 3,
+        am: 'EMAIL_LINK',
+      }),
+    ).rejects.toThrow('This account must sign in with a password.');
+  });
+});
+
 describe('JwtStrategy query count', () => {
   it('reads the user once and reuses that row for the session-version check', async () => {
     const { strategy, findUnique } = makeCountingStrategy(baseUser);

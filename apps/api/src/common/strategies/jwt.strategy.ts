@@ -4,6 +4,10 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import { UsersService } from '../../modules/users/users.service';
+import {
+  isPasswordOnlyAccount,
+  PASSWORD_ONLY_SESSION_MESSAGE,
+} from '../../modules/auth/auth-policy';
 import type { RequestUser } from '../types/request-user';
 
 // What is inside our JWT token payload
@@ -83,14 +87,14 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       );
     }
 
-    // Administrator roles may only hold password sessions. Checked here as well
-    // as at issue and refresh time, so a promotion takes effect on the very
-    // next request instead of at token expiry.
+    // Administrators and anatomy reviewers may only hold password sessions.
+    // Checked here as well as at issue and refresh time, so a promotion or a
+    // reviewer grant takes effect on the very next request instead of at token
+    // expiry. The row above is the current one; the token never carries either
+    // flag.
     const method = payload.am ?? 'PASSWORD';
-    if (method !== 'PASSWORD' && (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN')) {
-      throw new UnauthorizedException(
-        'Administrators must sign in with a password.',
-      );
+    if (method !== 'PASSWORD' && isPasswordOnlyAccount(user)) {
+      throw new UnauthorizedException(PASSWORD_ONLY_SESSION_MESSAGE);
     }
 
     // This gets attached to request.user everywhere
