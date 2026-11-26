@@ -1,8 +1,8 @@
 # Passwordless login: as-built design and remaining work
 
-Status: **approved for continued implementation; email link + six-digit code is implemented and its P0, P1 and P2 correctness items are closed.**
+Status: **approved for continued implementation; email link + six-digit code is implemented and its P0, P1 and P2 correctness items are closed. The Phase 4 scoping decisions (section 14) are implemented.**
 Production enablement: **not yet approved** until the Phase 4 staging gate (section 10) passes with a real mail sink and the final security review is recorded.
-Date: 2026-11-24. Branch: `feat/passwordless-login`. Phase 1 closes P0-1 to P0-4; Phase 2 closes P1-1 to P1-12 and the P2 correctness items (P2-1 to P2-9).
+Date: 2026-11-26. Branch: `feat/passwordless-login`. Phase 1 closes P0-1 to P0-4; Phase 2 closes P1-1 to P1-12 and the P2 correctness items (P2-1 to P2-9). The Phase 4 scoping pass closes decisions D-1 to D-7 (section 14).
 Base: `origin/main` at `63e31f019490fa02e0ad34256d8815e72feef9b4`.
 
 This revision replaces the earlier "proposed — awaiting approval; no implementation
@@ -28,6 +28,16 @@ Approved and implemented:
 - Redis-atomic request budgets with HMAC keys and fail-closed 503 behaviour.
 - Database-backed issuance caps as a second layer.
 - Pre-hijack recovery for an unverified password account that proves its email.
+- A read-only link preview before confirmation: the token travels in the POST body,
+  the page shows only the address and request time, nothing is consumed or audited,
+  and the response is `no-store` and rate-limited.
+- Password-only policy centralised in `isPasswordOnlyAccount({ role, isAnatomyReviewer })`:
+  administrators and anatomy reviewers are refused a passwordless session at issuance,
+  refresh and access-token validation, including when the reviewer flag changes after
+  sign-in.
+- A legacy unverified-password recovery now shows the exact notice "We signed you in.
+  Your old password was disabled; set a new one in Profile", emails the owner, and
+  keeps the `AUTH_PREHIJACK_RECOVERED` audit row.
 
 Deferred, not implemented:
 
@@ -97,12 +107,21 @@ and web `tsc --noEmit` are clean; the web production build exits 0; and GitHub A
 the "not produced" line in the baseline table above is superseded. The executed Phase 2
 evidence, its exclusions and the defect it uncovered are in the gate report.
 
+Phase 4 scoping pass (2026-11-26): each decision was committed separately (section 14).
+Focused checks were run locally for the API changes — `tsc --noEmit` clean, targeted
+ESLint clean apart from pre-existing rules in untouched specs, and the focused Jest
+suites green (`passwordless.service`, `passwordless.redaction`, `passwordless.controller`
+and `mail.service`: 82/82). The full API and browser suites and the production-like gate
+matrix were **not** re-executed on this host because the Windows machine did not have
+enough memory; those are the item in section 12 and are reported as self-reported below.
+
 ## 3. Invariants and their as-built status
 
 | Invariant | Status |
 |---|---|
 | Both passwordless flags default to `false` and are enforced server-side. | Met. Disabled methods fail closed with 503, not merely hidden UI. |
 | Password login and `/admin-login` remain available; `ADMIN`/`SUPER_ADMIN` never receive or refresh a passwordless session. | Met. `issueSession`, refresh and the JWT strategy re-read the role; access tokens also check the method. |
+| Anatomy reviewers are password-only like administrators, even if the flag is set after sign-in. | Met. `isPasswordOnlyAccount({ role, isAnatomyReviewer })` is the single policy; email-link and Google issuance are refused with the uniform message, and refresh/access re-read the flag. |
 | Roles and privileges come only from the database. | Met. Email domain, request fields and (future) Google claims never set a role. New users are `STUDENT`. |
 | GET/HEAD never consume a link, create a user, or establish a session. | Met. The confirmation page captures the fragment, scrubs it, and waits for a click. |
 | A challenge is consumed at most once, atomically. | Met for the claim (`updateMany` with `consumedAt: null`, `supersededAt: null`, unexpired). See P1-1 for concurrent *issuance*. |
@@ -116,6 +135,7 @@ evidence, its exclusions and the defect it uncovered are in the gate report.
 | No plaintext credential is logged. | Met. The live canary run and `passwordless.redaction.spec.ts` assert that the address, code, token and link never reach the request log, the audit event, the mail payload or the worker log. |
 | Schema changes are additive. | Met. No drops, renames or nullability changes to existing columns. |
 | Password reset invalidates existing access and refresh tokens. | Met. `claimResetToken` increments `sessionVersion`; the denylist also revokes refresh tokens issued before the reset. |
+| An authenticated request resolves the user exactly once. | Met. The JWT strategy performs one lookup; `apps/api/src/common/strategies/jwt.strategy.spec.ts` asserts exactly one `user.findUnique` per authenticated request. |
 
 ## 4. As-built flows
 
@@ -195,12 +215,20 @@ cross-device success; it clears the challenge cookie. That is consistent with th
 link being a bearer capability held in the email, but the earlier design's wording
 about a "fresh receiving browser binding" was inaccurate.
 
+The confirmation page is code-free. Before it offers the confirm action it calls a
+read-only preview, `POST /api/v1/auth/email/preview`, with the link token in the
+request body. A live link answers `200 {email, requestedAt}`; a wrong, expired or
+already-used proof answers the same generic 400 as a failed proof and reveals
+nothing. The preview spends no attempt, consumes nothing and writes no audit row,
+and its response is `no-store`. It draws on the same generous IP/browser budgets as
+confirmation (see 7.4).
+
 ### 4.5 Finalisation
 
 After a successful claim, the account is re-read by the challenge's normalised email:
 
-- Administrator or inactive: audit where appropriate, return the uniform 400 proof
-  failure. No session, identity mutation or grant is produced.
+- Administrator, anatomy reviewer or inactive: audit where appropriate, return the
+  uniform 400 proof failure. No session, identity mutation or grant is produced.
 - No user: issue a ten-minute `EnrollmentGrant` and return
   `{next: "complete_profile", redirectTo: "/complete-profile"}`. The grant token is
   written only as an HttpOnly cookie; no access/refresh JWT is issued.
@@ -208,7 +236,11 @@ After a successful claim, the account is re-read by the challenge's normalised e
   transaction, replace the password hash with a hash of a discarded random secret,
   set `passwordLoginEnabled=false`, mark the email verified, clear reset tokens and
   lockout state, clear `profileCompletedAt`, increment `sessionVersion`, and supersede
-  pending challenges and verification codes. Then issue a recovery grant.
+  pending challenges and verification codes. Then email the owner that the old
+  password was disabled and issue a recovery grant marked
+  `legacyPasswordRecovery=true`, so the UI can show the exact notice after the
+  profile step. `AUTH_PREHIJACK_RECOVERED` is audited; if the notice email fails,
+  `AUTH_PREHIJACK_NOTICE_FAILED` is audited and the committed recovery stands.
 - A passwordless signup that never finished its profile (`profileCompletedAt` null
   and `passwordLoginEnabled` false): issue a grant.
 - Otherwise: issue new session tokens with the current `sessionVersion` and
@@ -235,17 +267,21 @@ or already-consumed grant returns 404. A disabled method returns 503.
    policy) or creates a new verified `STUDENT` with a discarded random password hash
    and `passwordLoginEnabled=false`. A P2002 create race becomes a 409 conflict.
 6. Audits `AUTH_PROFILE_COMPLETED`, issues a session through `issueSession`, and
-   returns `{next: "signed_in", redirectTo, user}`.
+   returns `{next: "signed_in", redirectTo, user}`, plus
+   `recoveredLegacyPassword: true` only when the grant came from the legacy-password
+   recovery path.
 
 ### 4.7 Session issuance, refresh and revocation
 
 - Access and refresh tokens carry `ver` (session version) and `am` (auth method).
   Legacy tokens without them are read as version 0 and method `PASSWORD`.
 - `JwtStrategy` loads the user, rejects inactivity, compares `ver` with the database,
-  and rejects a non-password method for `ADMIN`/`SUPER_ADMIN`.
+  and rejects a non-password method for a password-only account (`ADMIN`, `SUPER_ADMIN`
+  or an anatomy reviewer).
 - Refresh repeats the same version and method checks before rotating.
-- `issueSession` re-reads the user and refuses admins and inactive accounts even if a
-  future caller forgets the earlier checks.
+- `issueSession` re-reads the user and refuses password-only accounts and inactive
+  accounts even if a future caller forgets the earlier checks, so a reviewer flag set
+  after sign-in still ends the passwordless session at the next refresh.
 - Password login checks `passwordLoginEnabled` as a second gate, so a recovered
   account with a discarded hash cannot be opened with an old password even if the
   hash comparison were somehow restored.
@@ -270,7 +306,7 @@ The migration `20261116120000_passwordless_auth` is additive.
 | `expiresAt`, `consumedAt`, `supersededAt`, `createdAt` | 15-minute fixed lifetime; nullable terminal timestamps; expiry checked on every claim. |
 | `returnPath?` | Canonical local path from the fixed allowlist. |
 | `AuthIdentity` | `id`, `userId`, `provider=GOOGLE`, `subject`, `createdAt`; unique `(provider, subject)` and `(userId, provider)`. Currently unused. |
-| `EnrollmentGrant` | `id`, unique `tokenHash`, `email`, optional `userId`, `method`, optional `googleSubject`, `browserNonceHash`, `returnPath`, `expiresAt`, `consumedAt`, `createdAt`. |
+| `EnrollmentGrant` | `id`, unique `tokenHash`, `email`, optional `userId`, `method`, optional `googleSubject`, `browserNonceHash`, `legacyPasswordRecovery` (default false; true only for a legacy-password recovery), `returnPath`, `expiresAt`, `consumedAt`, `createdAt`. |
 | `User.passwordLoginEnabled` | Default `true`; set false for passwordless/recovered accounts until a deliberate password reset. |
 | `User.sessionVersion` | Default 0; included in both token types and checked on every access and refresh. |
 | `User.profileCompletedAt` | Set when a passwordless user finishes the profile step; existing registrations are treated as complete without a bulk update. |
@@ -395,6 +431,12 @@ sharing a 429. They are not the control that protects an account. Per-address de
 challenge budget and the 10/10-minute per-browser budgets all trip far earlier. The IP
 ceiling only bounds a single host that loops requests. Google's start and callback
 ceilings stay lower because those are navigations, not credential submissions.
+
+The read-only link preview deliberately reuses the confirmation budgets
+(`CONFIRM_IP_PER_TEN_MINUTES`, `CONFIRM_BROWSER_PER_TEN_MINUTES`) instead of defining
+its own. A probing page therefore cannot get a second, cheaper allowance, and the
+shared 300/10-minute ceiling is still the generous one described above because the
+preview spends no attempt and consumes nothing.
 
 The browser bucket is keyed by the stable `auth_bid_` cookie (P1-2, closed): `GET /csrf`
 mints it once and never rotates it, so refreshing the CSRF token no longer resets the
@@ -862,14 +904,20 @@ The Phase 2 evidence pack is complete; the executed checks, the deliberate exclu
 the defect it uncovered are recorded in
 [`passwordless-login-gate-report.md`](./passwordless-login-gate-report.md).
 
+**Self-reported.** Every row below was recorded when it was first executed. None was
+re-executed in the Phase 4 scoping pass, so each is **self-reported** until the
+item-8 gate matrix re-runs it and writes the results under
+`C:\Users\berek\Desktop\lor-backups\gate-evidence\`. Treat a "self-reported" row as a
+prior claim, not as fresh evidence.
+
 | Item | Status |
 |---|---|
-| 1. P0/P1 tests named in section 10, including concurrent issuance | Met. P1-1 … P1-12 closed with focused tests; concurrent issuance is covered by the advisory-lock test and the live four-simultaneous-start run. |
-| 2. Playwright coverage for start, code, link, cross-device confirmation, profile completion, wrong browser | Met (6/6, `e2e/passwordless.spec.ts`). Expiry, supersession, admin refusal and Redis outage are unit/integration-level and documented as exclusions (they need a clock jump, a second issuance or a stopped dependency). |
-| 3. Accessibility and 320/390/1280px light/dark screenshots outside the repository | Met. 30 screenshots and a manifest at `C:\Users\berek\Desktop\lor-screens\passwordless-login\`; 0 accessibility failures. |
-| 4. Log/artifact redaction with injected canary values | Met. Live check 10/10; `passwordless.redaction.spec.ts` adds five unit assertions. No code, token, cookie, link or raw email is emitted. |
-| 5. Production-like build and smoke with the new CSP and queue worker | Met. Standalone build exit 0; 40/40 header checks; 0 CSP violations on hydration; `auth_mail_worker_ready` logged at boot. |
-| 6. Gate report distinguishing executed checks from exclusions | Met (link above). |
+| 1. P0/P1 tests named in section 10, including concurrent issuance | **Self-reported** — Met. P1-1 … P1-12 closed with focused tests; concurrent issuance is covered by the advisory-lock test and the live four-simultaneous-start run. |
+| 2. Playwright coverage for start, code, link, cross-device confirmation, profile completion, wrong browser | **Self-reported** — Met (6/6, `e2e/passwordless.spec.ts`). Expiry, supersession, admin refusal and Redis outage are unit/integration-level and documented as exclusions (they need a clock jump, a second issuance or a stopped dependency). |
+| 3. Accessibility and 320/390/1280px light/dark screenshots outside the repository | **Self-reported** — Met. 30 screenshots and a manifest at `C:\Users\berek\Desktop\lor-screens\passwordless-login\`; 0 accessibility failures. |
+| 4. Log/artifact redaction with injected canary values | **Self-reported** — Met. Live check 10/10; `passwordless.redaction.spec.ts` adds five unit assertions. No code, token, cookie, link or raw email is emitted. |
+| 5. Production-like build and smoke with the new CSP and queue worker | **Self-reported** — Met. Standalone build exit 0; 40/40 header checks; 0 CSP violations on hydration; `auth_mail_worker_ready` logged at boot. |
+| 6. Gate report distinguishing executed checks from exclusions | **Self-reported** — Met (link above). |
 
 Production email enablement is still held: Phase 4 (staging with a real sink, the
 real-mail abuse matrix, and the final security review) must happen before
@@ -892,11 +940,16 @@ Approved on 2026-11-19:
 - Pre-hijack recovery that invalidates an unverified password before linking.
 - The restricted profile-completion grant and the `STUDENT`-only creation rule.
 
+Recorded on 2026-11-26: the Phase 4 scoping decisions D-1 to D-7 (section 14) were
+approved and implemented, each as one commit on `feat/passwordless-login`.
+
 Not approved:
 
 - Production enablement before the Phase 4 staging gate (real sink, real-mail matrix,
   final security review) passes.
-- Enabling Google before Phase 3 is complete; the flag is refused at boot until then.
+- Enabling Google without its credentials: the boot refusal was replaced by credential
+  validation, so the flag requires `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and a
+  ≥32-character `AUTH_TRANSIENT_ENCRYPTION_KEY`.
 - Any rollback that removes `sessionVersion` or `passwordLoginEnabled` enforcement.
 - Any change that logs or returns a code, link, token, cookie or raw email address.
 
@@ -911,3 +964,24 @@ Open decisions for the next review:
 
 Resolved since the earlier revision: P1-2 (stable `auth_bid_` cookie) and P2-1 (grant
 documented as a bearer cookie).
+
+## 14. Decisions log (Phase 4 scoping)
+
+The production owner's Phase 4 scoping decisions, each implemented as one commit on
+`feat/passwordless-login` and pushed to `origin`. The full gate matrix for these
+changes is the remaining item; until it runs, the section 12 evidence stays
+self-reported.
+
+| ID | Decision | Implementation | Commit | Status |
+|---|---|---|---|---|
+| D-1 | The emailed-link confirmation page is code-free, and a read-only preview shows only the address and request time. The token travels in the POST body, the response is `no-store` and rate-limited, nothing is consumed or audited, and a wrong/expired proof reveals nothing and uses the uniform error. | `POST /auth/email/preview`, `previewLink`; confirmation page calls it before enabling the confirm action | `f3ca96c` | Closed |
+| D-2 | Keep shared-IP ceilings generous because a campus NAT fronts many people; the per-address and per-browser budgets are the primary control. Code, confirm and preview share a 300/IP/10-minute ceiling; the matching route throttles were raised to match. | Reused `CONFIRM_IP_PER_TEN_MINUTES` / `CONFIRM_BROWSER_PER_TEN_MINUTES` for the preview; rationale in section 7.4 | `5c866d6` | Closed |
+| D-3 | An authenticated request must resolve the user exactly once. | JWT strategy lookup asserted by `jwt.strategy.spec.ts` | `9ee859d` | Closed |
+| D-4 | Anatomy reviewers are password-only like administrators: email-link and Google issuance are refused, and refresh/access reject a non-password session, including when the reviewer flag is set after sign-in. | `isPasswordOnlyAccount({ role, isAnatomyReviewer })` and `PASSWORD_ONLY_SESSION_MESSAGE` as the single policy | `b1137a2` | Closed |
+| D-5 | Legacy unverified-password recovery shows the exact notice "We signed you in. Your old password was disabled; set a new one in Profile", sends a notification email, and retains `AUTH_PREHIJACK_RECOVERED`. | `legacyPasswordRecovery` marker on the grant carried through profile completion; `MailService.sendLegacyPasswordRecoveryNotice`; `AUTH_PREHIJACK_NOTICE_FAILED` on mail failure | `37d8843` | Closed |
+| D-6 | Deployer docs 60/90/91 must cover the four auth secrets, generation/independence/rotation effects, Google Cloud setup, the in-process cleanup and the manual `auth:cleanup`. | Sections added to `60-ENVIRONMENT-VARIABLES.md`, `90-SECRET-ROTATION.md`, `91-CREDENTIAL-REPLACEMENT.md` | `3d60d28` | Closed |
+| D-7 | Reconcile this design document with the implemented decisions, add this log, and label un-re-executed section 12 items self-reported. | This revision | (this commit) | Closed |
+| D-8 | Run the full Phase 4 gate matrix in an environment with enough memory and save the results under `C:\Users\berek\Desktop\lor-backups\gate-evidence\`. | Pending | — | Open |
+
+D-7 is documentation only. D-8 is the only open item from this pass; the Phase 4
+staging gate in section 10 remains the production-enablement blocker.
