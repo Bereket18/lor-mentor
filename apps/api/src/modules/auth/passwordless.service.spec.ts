@@ -13,7 +13,11 @@ import type { AuthService } from './auth.service';
 import type { AuthMethodsConfig } from './auth-methods.config';
 import type { ConfigService } from '@nestjs/config';
 import { PasswordlessAuthService } from './passwordless.service';
-import { MAX_CHALLENGE_ATTEMPTS, sha256 } from './auth-policy';
+import {
+  MAX_CHALLENGE_ATTEMPTS,
+  PROOF_FAILED_MESSAGE,
+  sha256,
+} from './auth-policy';
 
 const PROFILE = {
   fullName: 'Test Student',
@@ -811,6 +815,96 @@ describe('PasswordlessAuthService.confirmLink attempts', () => {
     ).rejects.toThrow(BadRequestException);
     // Rejected before the comparison, so no proof-failure audit is written.
     expect(prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('PasswordlessAuthService.previewLink', () => {
+  const ID = 'challenge-preview-000000000001';
+  const TOKEN = 'the-real-link-token-value-long-enough';
+  const CREATED_AT = new Date('2026-01-02T03:04:05.000Z');
+
+  function liveChallenge(overrides: Record<string, unknown> = {}) {
+    return {
+      id: ID,
+      userId: 'user-1',
+      email: 'student@example.com',
+      linkTokenHash: sha256(TOKEN),
+      codeHash: 'h',
+      browserNonceHash: 'b',
+      consumedAt: null,
+      supersededAt: null,
+      attempts: 0,
+      createdAt: CREATED_AT,
+      expiresAt: new Date(Date.now() + 600_000),
+      ...overrides,
+    };
+  }
+
+  it('returns only the target address and request time, without consuming or spending an attempt', async () => {
+    const { service, prisma } = buildHarness();
+    prisma.authChallenge.findUnique.mockResolvedValue(liveChallenge());
+
+    const preview = await service.previewLink(ID, TOKEN);
+
+    expect(preview).toEqual({
+      email: 'student@example.com',
+      requestedAt: CREATED_AT.toISOString(),
+    });
+    expect(Object.keys(preview).sort()).toEqual(['email', 'requestedAt']);
+    expect(prisma.authChallenge.updateMany).not.toHaveBeenCalled();
+    expect(prisma.authChallenge.update).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('answers the uniform proof failure for a wrong token and reveals nothing', async () => {
+    const { service, prisma } = buildHarness();
+    prisma.authChallenge.findUnique.mockResolvedValue(liveChallenge());
+
+    await expect(service.previewLink(ID, 'A'.repeat(43))).rejects.toThrow(
+      new BadRequestException(PROOF_FAILED_MESSAGE),
+    );
+    expect(prisma.authChallenge.updateMany).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('treats expired, consumed and superseded links exactly like a wrong token', async () => {
+    for (const overrides of [
+      { expiresAt: new Date(Date.now() - 1_000) },
+      { consumedAt: new Date() },
+      { supersededAt: new Date() },
+    ]) {
+      const { service, prisma } = buildHarness();
+      prisma.authChallenge.findUnique.mockResolvedValue(
+        liveChallenge(overrides),
+      );
+
+      await expect(service.previewLink(ID, TOKEN)).rejects.toThrow(
+        new BadRequestException(PROOF_FAILED_MESSAGE),
+      );
+      expect(prisma.authChallenge.updateMany).not.toHaveBeenCalled();
+      expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    }
+  });
+
+  it('does not answer for a missing handle or a too-short secret', async () => {
+    const { service, prisma } = buildHarness();
+    prisma.authChallenge.findUnique.mockResolvedValue(null);
+
+    await expect(service.previewLink(ID, TOKEN)).rejects.toThrow(
+      new BadRequestException(PROOF_FAILED_MESSAGE),
+    );
+    await expect(service.previewLink(ID, 'short')).rejects.toThrow(
+      new BadRequestException(PROOF_FAILED_MESSAGE),
+    );
+  });
+
+  it('fails closed when email sign-in is disabled', async () => {
+    const { service, methods } = buildHarness();
+    methods.emailLinkEnabled = false;
+
+    await expect(service.previewLink(ID, TOKEN)).rejects.toThrow(
+      ServiceUnavailableException,
+    );
   });
 });
 

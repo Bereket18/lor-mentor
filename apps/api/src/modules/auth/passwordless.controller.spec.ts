@@ -4,7 +4,15 @@ import { PasswordlessController } from './passwordless.controller';
 import type { PasswordlessAuthService } from './passwordless.service';
 import type { AuthRateLimitService } from './auth-rate-limit.service';
 import type { GoogleAuthService } from './google-auth.service';
-import { BROWSER_ID_TTL_MS, CHALLENGE_TTL_MS, PUBLIC_READ_IP_PER_MINUTE, WINDOW_MINUTE_MS } from './auth-policy';
+import {
+  BROWSER_ID_TTL_MS,
+  CHALLENGE_TTL_MS,
+  CONFIRM_BROWSER_PER_TEN_MINUTES,
+  CONFIRM_IP_PER_TEN_MINUTES,
+  PUBLIC_READ_IP_PER_MINUTE,
+  WINDOW_MINUTE_MS,
+  WINDOW_TEN_MINUTES_MS,
+} from './auth-policy';
 import { OAUTH_TRANSACTION_TTL_MS } from './google-auth.service';
 
 type CookieOptionsRecord = Record<string, unknown>;
@@ -30,6 +38,10 @@ function harness(values: Record<string, string> = {}) {
   } as unknown as AuthRateLimitService;
   const service = {
     grantStatus: jest.fn().mockResolvedValue({ status: 'none' }),
+    previewLink: jest.fn().mockResolvedValue({
+      email: 'student@example.com',
+      requestedAt: '2026-01-02T03:04:05.000Z',
+    }),
     verifyCode: jest.fn().mockResolvedValue({
       next: 'signed_in',
       redirectTo: '/dashboard',
@@ -140,6 +152,38 @@ describe('PasswordlessController profile status', () => {
     );
     expect(setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
     expect(setHeader).toHaveBeenCalledWith('Referrer-Policy', 'no-referrer');
+  });
+});
+
+describe('PasswordlessController link preview', () => {
+  it('previews from the request body under the confirmation budgets without setting cookies', async () => {
+    const { controller, limits, service, cookie } = harness();
+    const dto = { challengeId: 'c'.repeat(32), token: 't'.repeat(43) };
+
+    const body = await controller.emailPreview(dto, requestWith());
+
+    expect(limits.enforceRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      'email:preview',
+      {
+        ip: {
+          limit: CONFIRM_IP_PER_TEN_MINUTES,
+          windowMs: WINDOW_TEN_MINUTES_MS,
+        },
+        browser: {
+          limit: CONFIRM_BROWSER_PER_TEN_MINUTES,
+          windowMs: WINDOW_TEN_MINUTES_MS,
+        },
+      },
+    );
+    expect(
+      (service as unknown as { previewLink: jest.Mock }).previewLink,
+    ).toHaveBeenCalledWith(dto.challengeId, dto.token);
+    expect(body).toEqual({
+      email: 'student@example.com',
+      requestedAt: expect.any(String),
+    });
+    expect(cookie).not.toHaveBeenCalled();
   });
 });
 

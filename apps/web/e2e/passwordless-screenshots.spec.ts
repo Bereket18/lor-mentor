@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { newcomerEmail } from "./passwordless-helpers";
+import { newcomerEmail, readAuthMail } from "./passwordless-helpers";
 
 /**
  * Screenshots and an accessibility manifest for the passwordless auth pages
@@ -184,20 +184,34 @@ for (const width of WIDTHS) {
       await capture(page, "login-email", theme, width);
 
       // 3. Login, "check your email" step.
-      await page.locator("#login-email-link").fill(newcomerEmail());
-      await page.getByRole("button", { name: /email me a sign-in link/i }).click();
+      const email = newcomerEmail();
+      await page.locator("#login-email-link").fill(email);
+      const [startResponse] = await Promise.all([
+        page.waitForResponse(
+          (res) =>
+            res.url().includes("/api/v1/auth/email/start") &&
+            res.request().method() === "POST",
+        ),
+        page.getByRole("button", { name: /email me a sign-in link/i }).click(),
+      ]);
+      const { challengeId } = (await startResponse.json()) as {
+        challengeId: string;
+      };
       await expect(
         page.getByRole("heading", { name: /check your email/i }),
       ).toBeVisible({ timeout: 15_000 });
       await capture(page, "login-check-email", theme, width);
 
-      // 4. Confirm-link page (fragment is client-only; shaped like a real link).
+      // 4. Confirm-link page (fragment is client-only). Use the real mail so the
+      //    preview shows the target address and request time, as a user sees it.
+      const mail = await readAuthMail(email, challengeId);
       await page.goto(
-        "/auth/email/confirm#challenge=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&token=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        `/auth/email/confirm#challenge=${encodeURIComponent(mail.challengeId)}&token=${encodeURIComponent(mail.token)}`,
         { waitUntil: "networkidle" },
       );
+      await expect(page.getByText(email)).toBeVisible();
       await expect(
-        page.getByRole("heading", { name: /confirm sign-in/i }),
+        page.getByRole("button", { name: /continue here/i }),
       ).toBeVisible();
       await capture(page, "confirm-link", theme, width);
 

@@ -48,6 +48,15 @@ export interface ProfileCompletionStatus {
   expiresAt: string;
 }
 
+/**
+ * What the confirmation page may show before the user commits: the address the
+ * link was issued for and when it was requested. No code and no token.
+ */
+export interface EmailLinkPreview {
+  email: string;
+  requestedAt: string;
+}
+
 const CSRF_HEADER = "x-auth-csrf";
 
 // In memory only. The token is a CSRF synchronizer value, not a credential,
@@ -164,6 +173,20 @@ export async function submitEmailCode(
     challengeId,
     code,
   });
+}
+
+/**
+ * Read the link's target address and request time without redeeming it.
+ *
+ * The secret is POSTed (never a query parameter) and the server neither consumes
+ * the link nor spends an attempt. Refusals are the same uniform failure the
+ * confirm step uses, so an invalid link reveals nothing.
+ */
+export async function previewEmailLink(
+  challengeId: string,
+  token: string,
+): Promise<EmailLinkPreview> {
+  return post<EmailLinkPreview>("/auth/email/preview", { challengeId, token });
 }
 
 /**

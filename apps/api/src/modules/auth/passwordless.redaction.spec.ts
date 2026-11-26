@@ -8,7 +8,7 @@ import type { AuthMethodsConfig } from './auth-methods.config';
 import type { ConfigService } from '@nestjs/config';
 import { PasswordlessAuthService } from './passwordless.service';
 import { AuthMailProcessor } from './auth-mail.processor';
-import { sha256 } from './auth-policy';
+import { PROOF_FAILED_MESSAGE, sha256 } from './auth-policy';
 
 /**
  * Canary redaction (acceptance plan, section 12 item 4).
@@ -238,6 +238,75 @@ describe('PasswordlessAuthService canary redaction', () => {
     expect(auditBlob).not.toContain(presentedToken);
     expect(auditBlob).not.toContain(CANARY_EMAIL);
     expect(logs.lines.join('\n')).not.toContain(presentedToken);
+  });
+
+  it('shows the address only on a deliberate, non-consuming preview and never logs the secret', async () => {
+    const { service, prisma } = buildHarness();
+    const linkToken = 'PREVIEWSECRET'.repeat(4);
+    const createdAt = new Date('2026-02-03T04:05:06.000Z');
+    prisma.authChallenge.findUnique.mockResolvedValue({
+      id: 'canary-preview-1',
+      userId: 'user-1',
+      email: CANARY_EMAIL,
+      linkTokenHash: sha256(linkToken),
+      codeHash: 'h',
+      browserNonceHash: 'b',
+      consumedAt: null,
+      supersededAt: null,
+      attempts: 0,
+      createdAt,
+      expiresAt: new Date(Date.now() + 600_000),
+    });
+
+    const preview = await service.previewLink('canary-preview-1', linkToken);
+
+    // The address is the one fact a preview exists to show.
+    expect(preview).toEqual({
+      email: CANARY_EMAIL,
+      requestedAt: createdAt.toISOString(),
+    });
+    // The secret, the code and the link shape stay absent.
+    const serialized = JSON.stringify(preview);
+    expect(serialized).not.toContain(linkToken);
+    expect(serialized).not.toContain('token=');
+    expect(serialized).not.toContain('482915');
+    // A preview spends no attempt, consumes nothing and writes no audit row.
+    expect(prisma.authChallenge.updateMany).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    const logBlob = logs.lines.join('\n');
+    expect(logBlob).not.toContain(linkToken);
+    expect(logBlob).not.toContain(CANARY_EMAIL);
+  });
+
+  it('rejects a wrong preview token with the uniform failure and logs neither value', async () => {
+    const { service, prisma } = buildHarness();
+    const presentedToken = 'Z'.repeat(43);
+    prisma.authChallenge.findUnique.mockResolvedValue({
+      id: 'canary-preview-2',
+      userId: 'user-1',
+      email: CANARY_EMAIL,
+      linkTokenHash: sha256('a-different-token-entirely'),
+      codeHash: 'h',
+      browserNonceHash: 'b',
+      consumedAt: null,
+      supersededAt: null,
+      attempts: 0,
+      createdAt: new Date(),
+      expiresAt: new Date(Date.now() + 600_000),
+    });
+
+    const failure = await service
+      .previewLink('canary-preview-2', presentedToken)
+      .catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(BadRequestException);
+    expect((failure as BadRequestException).message).toBe(PROOF_FAILED_MESSAGE);
+    expect((failure as BadRequestException).message).not.toContain(CANARY_EMAIL);
+    expect(prisma.authChallenge.updateMany).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    const logBlob = logs.lines.join('\n');
+    expect(logBlob).not.toContain(presentedToken);
+    expect(logBlob).not.toContain(CANARY_EMAIL);
   });
 });
 

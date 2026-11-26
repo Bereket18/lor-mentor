@@ -101,23 +101,71 @@ test("the emailed link signs in on a second device", async ({ browser, page }) =
   await expect(
     page.getByRole("heading", { name: /confirm sign-in/i }),
   ).toBeVisible();
+  await expect(page.getByText(EXISTING_EMAIL)).toBeVisible();
+  await expect(
+    page.getByText(/if you did not request this, close this page/i),
+  ).toBeVisible();
   await page.getByRole("button", { name: /continue here/i }).click();
   await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 });
 
   await contextA.close();
 });
 
-test("opening the link alone does not sign anyone in", async ({ page }) => {
-  // No session, and a fabricated fragment: the page must stay inert and scrub
-  // the secret out of the address bar. A cold load must also stay on this page:
-  // `/me` answering 401 must not bounce the browser to the login form.
+test("opening a real link alone does not sign anyone in and does not consume it", async ({
+  page,
+}) => {
+  // Start a newcomer challenge, read its mail, then open the link in this
+  // (different) browser. The preview is allowed to describe the link; it must
+  // not create a session, and the link must still work on a deliberate click.
+  const email = newcomerEmail();
+  const challengeId = await startChallenge(page, email);
+  const mail = await readAuthMail(email, challengeId);
+
+  await page.goto(
+    `/auth/email/confirm#challenge=${encodeURIComponent(mail.challengeId)}&token=${encodeURIComponent(mail.token)}`,
+    { waitUntil: "networkidle" },
+  );
+  await expect(
+    page.getByRole("heading", { name: /confirm sign-in/i }),
+  ).toBeVisible();
+  await expect(page.getByText(email)).toBeVisible();
+  await expect(
+    page.getByText(/if you did not request this, close this page/i),
+  ).toBeVisible();
+  // The six-digit code never appears on this page.
+  expect(await page.locator("body").innerText()).not.toContain(mail.code);
+
+  await page.waitForTimeout(1_500);
+  expect(new URL(page.url()).pathname).toBe("/auth/email/confirm");
+  expect(new URL(page.url()).hash).toBe("");
+  const me = await page.request.get("/api/v1/me");
+  expect(me.status()).toBe(401);
+
+  // The preview did not consume the challenge, so the deliberate click works.
+  await page.getByRole("button", { name: /continue here/i }).click();
+  await expect(page).toHaveURL(/\/complete-profile/, { timeout: 20_000 });
+});
+
+test("a fabricated link reveals nothing and stays inert", async ({ page }) => {
+  // No session, and a fabricated fragment: the page must show the same uniform
+  // failure for any bad handle, scrub the secret from the address bar and never
+  // offer a way to continue. A cold load must also stay on this page: `/me`
+  // answering 401 must not bounce the browser to the login form.
   await page.goto(
     "/auth/email/confirm#challenge=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&token=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     { waitUntil: "networkidle" },
   );
   await expect(
-    page.getByRole("button", { name: /continue here/i }),
+    page.getByRole("heading", { name: /this link is no longer valid/i }),
   ).toBeVisible();
+  await expect(
+    page.getByText(
+      /we couldn't complete sign-in\. request a new email and try again\./i,
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /continue here/i }),
+  ).toHaveCount(0);
   await page.waitForTimeout(1_500);
   expect(new URL(page.url()).pathname).toBe("/auth/email/confirm");
   expect(new URL(page.url()).hash).toBe("");

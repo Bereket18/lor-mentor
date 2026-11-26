@@ -52,6 +52,26 @@ export class EmailCodeDto {
   code!: string;
 }
 
+/**
+ * Read-only preview of an emailed sign-in link.
+ *
+ * It carries the same handle and secret as confirmation but no consent value:
+ * fetching this describes the link and never redeems it. The response contains
+ * the target address and request time, never the code.
+ */
+export class EmailPreviewDto {
+  @IsString()
+  @MinLength(16)
+  @MaxLength(128)
+  challengeId!: string;
+
+  /** The high-entropy secret from the email's URL fragment. */
+  @IsString()
+  @MinLength(20)
+  @MaxLength(200)
+  token!: string;
+}
+
 export class EmailConfirmDto {
   @IsString()
   @MinLength(16)

@@ -36,6 +36,7 @@ import {
   CompleteProfileDto,
   EmailCodeDto,
   EmailConfirmDto,
+  EmailPreviewDto,
   ResendEmailDto,
   StartEmailDto,
 } from './dto/passwordless.dto';
@@ -284,6 +285,32 @@ export class PasswordlessController {
       this.readCookies(req)[this.challengeCookie()],
     );
     return this.finish(req, completion, res);
+  }
+
+  /**
+   * Describe the link for the cross-device confirmation page.
+   *
+   * A POST even though it reads: the secret must travel in the body, never in a
+   * URL that a proxy, access log or Referer could retain. The route is behind
+   * the CSRF guard and the same confirmation budgets, and the service never
+   * consumes or spends an attempt on the link.
+   */
+  @UseGuards(AuthCsrfGuard)
+  @Throttle({ default: { limit: 60, ttl: 600_000 } })
+  @Post('email/preview')
+  @HttpCode(HttpStatus.OK)
+  async emailPreview(@Body() dto: EmailPreviewDto, @Req() req: Request) {
+    await this.limits.enforceRequest(req, 'email:preview', {
+      ip: {
+        limit: CONFIRM_IP_PER_TEN_MINUTES,
+        windowMs: WINDOW_TEN_MINUTES_MS,
+      },
+      browser: {
+        limit: CONFIRM_BROWSER_PER_TEN_MINUTES,
+        windowMs: WINDOW_TEN_MINUTES_MS,
+      },
+    });
+    return this.service.previewLink(dto.challengeId, dto.token);
   }
 
   @UseGuards(AuthCsrfGuard)

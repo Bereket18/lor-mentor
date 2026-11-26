@@ -14,12 +14,32 @@ import {
 import {
   authErrorMessage,
   confirmEmailLink,
-  getAuthMethods,
   isMethodUnavailable,
+  previewEmailLink,
+  type EmailLinkPreview,
   type PasswordlessCompletion,
 } from "@/lib/auth-passwordless";
 
-type Phase = "reading" | "ready" | "unavailable" | "incomplete";
+type Phase =
+  | "reading"
+  | "previewing"
+  | "ready"
+  | "unavailable"
+  | "invalid"
+  | "incomplete";
+
+const PROOF_FAILED_FALLBACK =
+  "We couldn't complete sign-in. Request a new email and try again.";
+
+/** Request time in the viewer's locale; the fallback never exposes the raw value. */
+function formatRequestedAt(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "just now";
+  return date.toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
 
 /**
  * The page an emailed sign-in link opens.
@@ -32,6 +52,10 @@ type Phase = "reading" | "ready" | "unavailable" | "incomplete";
  *  - Nothing is submitted on load or hydration. A mail scanner that fetches the
  *    URL only ever sees this inert page; signing in requires a deliberate click
  *    on "Continue here".
+ *  - Before that click the page POSTs the secret to a read-only preview. The
+ *    server answers with the target address and request time, never the code,
+ *    and does not consume the link or spend an attempt. A wrong, expired or
+ *    already-used link gets the same uniform failure.
  *  - The choice to sign in on this device is explicit in the request body
  *    (`destination: "current-browser"`). Merely opening the message does not
  *    move a session anywhere.
@@ -45,6 +69,8 @@ export default function EmailConfirmPage() {
   const [proof, setProof] = useState<{ challengeId: string; token: string } | null>(
     null,
   );
+  const [preview, setPreview] = useState<EmailLinkPreview | null>(null);
+  const [loadError, setLoadError] = useState(PROOF_FAILED_FALLBACK);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
 
@@ -81,15 +107,22 @@ export default function EmailConfirmPage() {
       return;
     }
     setProof({ challengeId, token });
+    setPhase("previewing");
 
-    getAuthMethods()
-      .then((methods) => {
-        setPhase(methods.emailLinkEnabled ? "ready" : "unavailable");
+    previewEmailLink(challengeId, token)
+      .then((result) => {
+        setPreview(result);
+        setPhase("ready");
       })
       .catch((err: unknown) => {
-        // A 503 means the method is off. A transport error still lets the user
-        // try: the POST surfaces the real state without revealing anything else.
-        setPhase(isMethodUnavailable(err) ? "unavailable" : "ready");
+        if (isMethodUnavailable(err)) {
+          setPhase("unavailable");
+          return;
+        }
+        // A 400 is the server's uniform proof failure. A transport error falls
+        // back to the same wording so the page never invents detail.
+        setLoadError(authErrorMessage(err, PROOF_FAILED_FALLBACK));
+        setPhase("invalid");
       });
   }, []);
 
@@ -119,12 +152,7 @@ export default function EmailConfirmPage() {
       const completion = await confirmEmailLink(proof.challengeId, proof.token);
       await handleCompletion(completion);
     } catch (err: unknown) {
-      setError(
-        authErrorMessage(
-          err,
-          "We couldn't complete sign-in. Request a new email and try again.",
-        ),
-      );
+      setError(authErrorMessage(err, PROOF_FAILED_FALLBACK));
       setConfirming(false);
     }
   }
@@ -136,7 +164,9 @@ export default function EmailConfirmPage() {
           ? "Email sign-in is unavailable"
           : phase === "incomplete"
             ? "This link is incomplete"
-            : "Confirm sign-in"
+            : phase === "invalid"
+              ? "This link is no longer valid"
+              : "Confirm sign-in"
       }
       subtitle={
         phase === "ready"
@@ -144,10 +174,10 @@ export default function EmailConfirmPage() {
           : undefined
       }
     >
-      {phase === "reading" && (
+      {(phase === "reading" || phase === "previewing") && (
         <div className="flex items-center justify-center py-10 text-secondary">
           <Loader2 className="h-5 w-5 animate-spin" />
-          <span className="sr-only">Reading the confirmation link</span>
+          <span className="sr-only">Checking the confirmation link</span>
         </div>
       )}
 
@@ -192,8 +222,53 @@ export default function EmailConfirmPage() {
         </div>
       )}
 
+      {phase === "invalid" && (
+        <div className="space-y-4">
+          <AuthError message={loadError} />
+          <p className="text-sm text-secondary">
+            This link may have expired or already been used. Request a new email
+            and open the newest link.
+          </p>
+          <Link
+            href="/login"
+            className="flex items-center justify-center gap-2 w-full py-3 rounded-2xl text-sm font-semibold text-white"
+            style={{
+              background:
+                "linear-gradient(135deg, #0F6B6B 0%, #147878 40%, #1A9494 70%, #2DD4BF 100%)",
+            }}
+          >
+            Go to sign in
+            <ArrowRight className="h-4 w-4" />
+          </Link>
+        </div>
+      )}
+
       {phase === "ready" && (
         <div className="space-y-5">
+          <div
+            className="rounded-2xl px-4 py-4 text-sm space-y-2"
+            style={{
+              background: "var(--glass-input-bg)",
+              border: "1px solid var(--glass-input-border)",
+            }}
+          >
+            <p className="text-[11px] uppercase tracking-wide text-muted">
+              Sign-in link for
+            </p>
+            <p className="font-semibold text-primary break-all">
+              {preview?.email}
+            </p>
+            <p className="text-secondary">
+              Requested {preview ? formatRequestedAt(preview.requestedAt) : ""}
+            </p>
+            <p
+              className="text-xs font-medium"
+              style={{ color: "#F59E0B" }}
+            >
+              If you did not request this, close this page.
+            </p>
+          </div>
+
           <div
             className="rounded-2xl px-4 py-3 text-sm flex items-start gap-3"
             style={{
@@ -229,7 +304,7 @@ export default function EmailConfirmPage() {
               )}
             </AuthButton>
             <p className="text-[11px] text-center text-muted">
-              Sign in on this device. Only continue if you requested this email.
+              Sign in on this device.
             </p>
           </div>
 

@@ -70,6 +70,16 @@ export interface ChallengeStart {
 }
 
 /**
+ * What a link preview may disclose. Deliberately only two fields: the address
+ * the link was issued for and when it was requested. No code, token, link,
+ * browser binding or account state.
+ */
+export interface EmailLinkPreview {
+  email: string;
+  requestedAt: string;
+}
+
+/**
  * Passwordless sign-in: emailed link plus six-digit code, and the restricted
  * profile step for a first-time account.
  *
@@ -419,6 +429,62 @@ export class PasswordlessAuthService {
     }
 
     return this.finalize(claimed);
+  }
+
+  /**
+   * Describe an emailed link without redeeming it.
+   *
+   * The cross-device confirmation page runs in a browser that did not start the
+   * flow, so it has no way to know which address the message was sent to. The
+   * holder of the emailed secret is entitled to see that before committing;
+   * everyone else must learn nothing.
+   *
+   * This is deliberately read-only:
+   *
+   *  - no attempt is reserved, so a preview cannot burn the confirmation budget;
+   *  - nothing is consumed, so the link still works after the page has read it;
+   *  - nothing is audited or logged, because the token and address are the data
+   *    that must not accumulate.
+   *
+   * Consumed, superseded and expired rows answer exactly like a wrong handle so
+   * the preview cannot be used to learn link state.
+   */
+  async previewLink(
+    challengeId: string,
+    linkToken: string,
+  ): Promise<EmailLinkPreview> {
+    this.assertEmailEnabled();
+
+    if (typeof linkToken !== 'string' || linkToken.length < 20) {
+      throw new BadRequestException(PROOF_FAILED_MESSAGE);
+    }
+
+    const challenge = await this.findChallenge(challengeId);
+    if (!challenge) {
+      throw new BadRequestException(PROOF_FAILED_MESSAGE);
+    }
+
+    if (
+      challenge.consumedAt ||
+      challenge.supersededAt ||
+      challenge.expiresAt.getTime() <= Date.now()
+    ) {
+      throw new BadRequestException(PROOF_FAILED_MESSAGE);
+    }
+
+    const expected = Buffer.from(challenge.linkTokenHash, 'utf8');
+    const actual = Buffer.from(sha256(linkToken), 'utf8');
+    const matches =
+      expected.length === actual.length &&
+      crypto.timingSafeEqual(expected, actual);
+    if (!matches) {
+      throw new BadRequestException(PROOF_FAILED_MESSAGE);
+    }
+
+    return {
+      email: challenge.email,
+      requestedAt: challenge.createdAt.toISOString(),
+    };
   }
 
   // ── Profile completion ─────────────────────────────────────────
