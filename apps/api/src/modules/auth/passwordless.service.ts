@@ -17,7 +17,7 @@ import { UsersService } from '../users/users.service';
 import { normalizeEmail } from '../../common/normalize-email';
 import { AuthMethodsConfig } from './auth-methods.config';
 import { AuthMailService } from './auth-mail.service';
-import type { MailService } from '../mail/mail.service';
+import { MailService } from '../mail/mail.service';
 import { AuthRateLimitService } from './auth-rate-limit.service';
 import { AuthService } from './auth.service';
 import {

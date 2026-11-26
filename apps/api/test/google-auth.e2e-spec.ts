@@ -22,6 +22,7 @@ import { GoogleAuthService } from '../src/modules/auth/google-auth.service';
 import { GoogleOidcClient } from '../src/modules/auth/google-oidc.client';
 import { PasswordlessAuthService } from '../src/modules/auth/passwordless.service';
 import { PasswordlessController } from '../src/modules/auth/passwordless.controller';
+import { MailService } from '../src/modules/mail/mail.service';
 import { UsersService } from '../src/modules/users/users.service';
 
 /**
@@ -168,6 +169,14 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
           {
             provide: AuthMailService,
             useValue: { enqueue: jest.fn().mockResolvedValue(undefined) },
+          },
+          {
+            provide: MailService,
+            useValue: {
+              sendLegacyPasswordRecoveryNotice: jest
+                .fn()
+                .mockResolvedValue(undefined),
+            },
           },
           {
             provide: UsersService,
