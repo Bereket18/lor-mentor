@@ -206,7 +206,7 @@ export class PasswordlessController {
   }
 
   @UseGuards(AuthCsrfGuard)
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Post('email/start')
   @HttpCode(HttpStatus.ACCEPTED)
   async startEmail(
@@ -235,7 +235,7 @@ export class PasswordlessController {
   }
 
   @UseGuards(AuthCsrfGuard)
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Post('email/resend')
   @HttpCode(HttpStatus.ACCEPTED)
   async resendEmail(
@@ -264,7 +264,7 @@ export class PasswordlessController {
   }
 
   @UseGuards(AuthCsrfGuard)
-  @Throttle({ default: { limit: 30, ttl: 600_000 } })
+  @Throttle({ default: { limit: 300, ttl: 600_000 } })
   @Post('email/code')
   @HttpCode(HttpStatus.OK)
   async emailCode(
@@ -296,7 +296,7 @@ export class PasswordlessController {
    * consumes or spends an attempt on the link.
    */
   @UseGuards(AuthCsrfGuard)
-  @Throttle({ default: { limit: 60, ttl: 600_000 } })
+  @Throttle({ default: { limit: 300, ttl: 600_000 } })
   @Post('email/preview')
   @HttpCode(HttpStatus.OK)
   async emailPreview(@Body() dto: EmailPreviewDto, @Req() req: Request) {
@@ -314,7 +314,7 @@ export class PasswordlessController {
   }
 
   @UseGuards(AuthCsrfGuard)
-  @Throttle({ default: { limit: 30, ttl: 600_000 } })
+  @Throttle({ default: { limit: 300, ttl: 600_000 } })
   @Post('email/confirm')
   @HttpCode(HttpStatus.OK)
   async emailConfirm(

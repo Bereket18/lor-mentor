@@ -7,9 +7,14 @@ import type { GoogleAuthService } from './google-auth.service';
 import {
   BROWSER_ID_TTL_MS,
   CHALLENGE_TTL_MS,
+  CODE_BROWSER_PER_TEN_MINUTES,
+  CODE_IP_PER_TEN_MINUTES,
   CONFIRM_BROWSER_PER_TEN_MINUTES,
   CONFIRM_IP_PER_TEN_MINUTES,
   PUBLIC_READ_IP_PER_MINUTE,
+  START_IP_PER_HOUR,
+  START_IP_PER_MINUTE,
+  WINDOW_HOUR_MS,
   WINDOW_MINUTE_MS,
   WINDOW_TEN_MINUTES_MS,
 } from './auth-policy';
@@ -38,9 +43,36 @@ function harness(values: Record<string, string> = {}) {
   } as unknown as AuthRateLimitService;
   const service = {
     grantStatus: jest.fn().mockResolvedValue({ status: 'none' }),
+    startEmail: jest.fn().mockResolvedValue({
+      result: {
+        message: 'If this address can use email sign-in, you will receive a link.',
+        challengeId: 'challenge-1',
+        retryAfterSeconds: 60,
+      },
+      browserNonce: 'browser-nonce',
+    }),
+    resendEmail: jest.fn().mockResolvedValue({
+      result: {
+        message: 'If this address can use email sign-in, you will receive a link.',
+        challengeId: 'challenge-1',
+        retryAfterSeconds: 60,
+      },
+      browserNonce: 'browser-nonce',
+    }),
     previewLink: jest.fn().mockResolvedValue({
       email: 'student@example.com',
       requestedAt: '2026-01-02T03:04:05.000Z',
+    }),
+    confirmLink: jest.fn().mockResolvedValue({
+      next: 'signed_in',
+      redirectTo: '/dashboard',
+      user: {
+        id: 'user-1',
+        email: 'student@example.com',
+        fullName: 'Test Student',
+        role: 'STUDENT',
+      },
+      session: { accessToken: 'access', refreshToken: 'refresh' },
     }),
     verifyCode: jest.fn().mockResolvedValue({
       next: 'signed_in',
@@ -184,6 +216,94 @@ describe('PasswordlessController link preview', () => {
       requestedAt: expect.any(String),
     });
     expect(cookie).not.toHaveBeenCalled();
+  });
+});
+
+describe('PasswordlessController request budgets', () => {
+  it('applies the raised start ceilings to start and resend', async () => {
+    const { controller, limits, res } = harness();
+
+    await controller.startEmail(
+      { email: 'student@example.com' },
+      requestWith(),
+      res,
+    );
+    await controller.resendEmail(
+      { challengeId: 'challenge-1' },
+      requestWith({ auth_ch_: 'browser-nonce' }),
+      res,
+    );
+
+    expect(limits.enforceRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      'email:start',
+      { ip: { limit: START_IP_PER_MINUTE, windowMs: WINDOW_MINUTE_MS } },
+    );
+    expect(limits.enforceRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      'email:start:hour',
+      { ip: { limit: START_IP_PER_HOUR, windowMs: WINDOW_HOUR_MS } },
+    );
+    // The minute bucket carries two options; both calls share the same numbers.
+    expect(
+      (limits.enforceRequest as jest.Mock).mock.calls.filter(
+        (call) => call[1] === 'email:start',
+      ),
+    ).toHaveLength(2);
+  });
+
+  it('gives code verification a generous IP ceiling and keeps the browser budget primary', async () => {
+    const { controller, limits, res } = harness();
+
+    await controller.emailCode(
+      { challengeId: 'challenge-1', code: '123456' },
+      requestWith(),
+      res,
+    );
+
+    expect(limits.enforceRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      'email:code',
+      {
+        ip: {
+          limit: CODE_IP_PER_TEN_MINUTES,
+          windowMs: WINDOW_TEN_MINUTES_MS,
+        },
+        browser: {
+          limit: CODE_BROWSER_PER_TEN_MINUTES,
+          windowMs: WINDOW_TEN_MINUTES_MS,
+        },
+      },
+    );
+  });
+
+  it('gives link confirmation the same generous IP ceiling and keeps the browser budget primary', async () => {
+    const { controller, limits, res } = harness();
+
+    await controller.emailConfirm(
+      {
+        challengeId: 'challenge-1',
+        token: 't'.repeat(43),
+        destination: 'current-browser',
+      },
+      requestWith(),
+      res,
+    );
+
+    expect(limits.enforceRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      'email:confirm',
+      {
+        ip: {
+          limit: CONFIRM_IP_PER_TEN_MINUTES,
+          windowMs: WINDOW_TEN_MINUTES_MS,
+        },
+        browser: {
+          limit: CONFIRM_BROWSER_PER_TEN_MINUTES,
+          windowMs: WINDOW_TEN_MINUTES_MS,
+        },
+      },
+    );
   });
 });
 

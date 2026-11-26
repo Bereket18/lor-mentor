@@ -122,7 +122,7 @@ evidence, its exclusions and the defect it uncovered are in the gate report.
 ### 4.1 Start
 
 1. `POST /api/v1/auth/email/start` passes `AuthCsrfGuard`, then the per-IP Redis
-   budgets (10/minute and 50/hour).
+   budgets (60/minute and 600/hour).
 2. The service refuses with 503 if `AUTH_EMAIL_LINK_ENABLED` is false.
 3. The email is trimmed/lowercased with the shared normaliser and checked for a
    plausible shape and bounded length. A malformed value returns 400 with a
@@ -293,10 +293,11 @@ routes require JSON, an exact allowed `Origin`, and the double-submit CSRF heade
 |---|---|
 | `GET /methods` | 200 `{googleEnabled, emailLinkEnabled}`; flags only. Redis-backed 60/IP/minute; 503 if Redis is unavailable. |
 | `GET /csrf` | 200 `{csrfToken}`; sets the `auth_bid_` cookie once (30 days) and the `auth_cs_` cookie (15-minute max age). 60/IP/minute. |
-| `POST /email/start` | 202 `{message, challengeId, retryAfterSeconds: 60}`. Always sets a fresh `auth_ch_` and persists a challenge-shaped record; suppressed addresses get a non-deliverable decoy. 10/IP/minute and 50/IP/hour. |
-| `POST /email/resend` | 202 with the same body shape; requires the original `auth_ch_` binding. 10/IP/minute and 50/IP/hour. |
-| `POST /email/code` | 200 completion on success; otherwise 400 generic proof failure. 30/IP/10 minutes, 10/browser/10 minutes, 20/address/hour. |
-| `POST /email/confirm` | 200 completion on success; otherwise 400 generic proof failure. `destination` must be `"current-browser"`. 30/IP/10 minutes, 10/browser/10 minutes. |
+| `POST /email/start` | 202 `{message, challengeId, retryAfterSeconds: 60}`. Always sets a fresh `auth_ch_` and persists a challenge-shaped record; suppressed addresses get a non-deliverable decoy. 60/IP/minute and 600/IP/hour. |
+| `POST /email/resend` | 202 with the same body shape; requires the original `auth_ch_` binding. 60/IP/minute and 600/IP/hour. |
+| `POST /email/code` | 200 completion on success; otherwise 400 generic proof failure. 300/IP/10 minutes, 10/browser/10 minutes, 20/address/hour. |
+| `POST /email/preview` | 200 `{email, requestedAt}` for a live link; otherwise 400 generic proof failure. Read-only: the token travels in the body, no attempt is spent, nothing is consumed and no audit row is written. 300/IP/10 minutes, 10/browser/10 minutes. |
+| `POST /email/confirm` | 200 completion on success; otherwise 400 generic proof failure. `destination` must be `"current-browser"`. 300/IP/10 minutes, 10/browser/10 minutes. |
 | `GET /profile-completion` | 200 `{email, existingAccount, expiresAt}`; **404** for an invalid/expired/consumed grant; 503 if the grant's method is disabled. 60/IP/minute (`profile:status`). |
 | `POST /profile-completion` | 200 completion; 400 for an invalid grant or field error; 409 for the email-conflict path; 503 if the method is disabled. 30/IP/10 minutes and 5/grant/10 minutes. |
 
@@ -372,9 +373,10 @@ remaining control. This is P1-9.
 
 | Action | Policy |
 |---|---|
-| Start/resend | 60-second address cooldown; 5/address/hour and 10/day (Redis + durable counts); 10/IP/minute and 50/IP/hour. |
-| Code | 5 submitted comparisons/challenge (conditional `UPDATE`); 20/address/hour; 30/IP/10 minutes; 10/browser/10 minutes. |
-| Link confirm | 30/IP/10 minutes; 10/browser/10 minutes. |
+| Start/resend | 60-second address cooldown; 5/address/hour and 10/day (Redis + durable counts); 60/IP/minute and 600/IP/hour. |
+| Code | 5 submitted comparisons/challenge (conditional `UPDATE`); 20/address/hour; 300/IP/10 minutes; 10/browser/10 minutes. |
+| Link preview | 300/IP/10 minutes; 10/browser/10 minutes. Read-only: no attempt or consumption. |
+| Link confirm | 300/IP/10 minutes; 10/browser/10 minutes. |
 | Profile POST | 30/IP/10 minutes; 5/grant/10 minutes. |
 | Profile status (GET) | 60/IP/minute (`profile:status`). |
 | Methods/CSRF | 60/IP/minute. |
@@ -382,6 +384,17 @@ remaining control. This is P1-9.
 Address caps, cooldowns and admin/inactive suppression return the generic 202. An
 IP/browser-wide limit returns 429 with `Retry-After`. A Redis failure returns a
 uniform 503; password and admin flows do not call this service and keep working.
+
+**Why the IP ceilings are high.** A campus lab or residence hall can present one public
+address for hundreds of people, so a tight per-IP number turns a shared NAT into a denial
+of service against legitimate sign-in. The ceilings are sized for that reality: 60/minute
+and 600/hour for issuance, and 300/10 minutes for code and link traffic. A lab of about
+100 people can each start once, mistype a code once and retry inside one window without
+sharing a 429. They are not the control that protects an account. Per-address delivery
+(5/hour, 10/day), the 60-second cooldown, the 20/address/hour code budget, the 5-attempt
+challenge budget and the 10/10-minute per-browser budgets all trip far earlier. The IP
+ceiling only bounds a single host that loops requests. Google's start and callback
+ceilings stay lower because those are navigations, not credential submissions.
 
 The browser bucket is keyed by the stable `auth_bid_` cookie (P1-2, closed): `GET /csrf`
 mints it once and never rotates it, so refreshing the CSRF token no longer resets the

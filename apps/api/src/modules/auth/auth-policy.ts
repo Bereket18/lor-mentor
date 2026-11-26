@@ -35,17 +35,34 @@ export const WINDOW_TEN_MINUTES_MS = 10 * 60 * 1000;
 export const WINDOW_HOUR_MS = 60 * 60 * 1000;
 export const WINDOW_DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Email start/resend: 10 requests/IP/minute and 50/hour. */
-export const START_IP_PER_MINUTE = 10;
-export const START_IP_PER_HOUR = 50;
+/**
+ * Email start/resend: 60 requests/IP/minute and 600/hour.
+ *
+ * The IP budget is deliberately generous because a campus NAT presents one
+ * address for a whole lab. It is a backstop against a single-host loop, not the
+ * control that protects an account: the per-address delivery caps below and the
+ * per-browser budgets are what actually bound abuse.
+ */
+export const START_IP_PER_MINUTE = 60;
+export const START_IP_PER_HOUR = 600;
 
-/** Code verification: 30/IP and 10/browser per 10 minutes; 20/address/hour. */
-export const CODE_IP_PER_TEN_MINUTES = 30;
+/**
+ * Code verification: 300/IP and 10/browser per 10 minutes; 20/address/hour.
+ *
+ * The IP ceiling only has to absorb a shared campus address. A wrong code is
+ * still bounded by the per-challenge and per-address counters, so raising it
+ * does not make guessing cheaper.
+ */
+export const CODE_IP_PER_TEN_MINUTES = 300;
 export const CODE_BROWSER_PER_TEN_MINUTES = 10;
 export const ADDRESS_CODE_PER_HOUR = 20;
 
-/** Link confirmation: 30/IP and 10/browser per 10 minutes. */
-export const CONFIRM_IP_PER_TEN_MINUTES = 30;
+/**
+ * Link confirmation (and its read-only preview): 300/IP and 10/browser per
+ * 10 minutes. The token is 256 bits and single-use, so the IP ceiling is only a
+ * flood backstop; the browser budget remains the primary throttle.
+ */
+export const CONFIRM_IP_PER_TEN_MINUTES = 300;
 export const CONFIRM_BROWSER_PER_TEN_MINUTES = 10;
 
 /** Profile completion: 30/IP per 10 minutes and 5 per grant/10 minutes. */

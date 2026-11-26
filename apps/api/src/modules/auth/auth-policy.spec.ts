@@ -1,4 +1,13 @@
 import {
+  ADDRESS_CODE_PER_HOUR,
+  CODE_BROWSER_PER_TEN_MINUTES,
+  CODE_IP_PER_TEN_MINUTES,
+  CONFIRM_BROWSER_PER_TEN_MINUTES,
+  CONFIRM_IP_PER_TEN_MINUTES,
+  MAX_CHALLENGES_PER_DAY,
+  MAX_CHALLENGES_PER_HOUR,
+  START_IP_PER_HOUR,
+  START_IP_PER_MINUTE,
   codeDigest,
   hashChallengeCode,
   isAdminRole,
@@ -88,6 +97,29 @@ describe('sanitizeReturnPath', () => {
     expect(returnPathForRole('/courses', 'TEACHER')).toBe('/courses');
     // A path outside the allowlist still falls back to the role home.
     expect(returnPathForRole('/admin', 'TEACHER')).toBe('/teacher');
+  });
+});
+
+describe('request budgets', () => {
+  it('keeps the IP ceilings generous enough for a shared campus address', () => {
+    expect(START_IP_PER_MINUTE).toBe(60);
+    expect(START_IP_PER_HOUR).toBe(600);
+    expect(CODE_IP_PER_TEN_MINUTES).toBe(300);
+    expect(CONFIRM_IP_PER_TEN_MINUTES).toBe(300);
+  });
+
+  it('keeps per-address and per-browser budgets as the primary controls', () => {
+    // An address still receives at most a handful of mails even when a whole
+    // lab shares one public IP.
+    expect(MAX_CHALLENGES_PER_HOUR).toBeLessThan(START_IP_PER_HOUR);
+    expect(MAX_CHALLENGES_PER_DAY).toBeLessThan(MAX_CHALLENGES_PER_HOUR * 24);
+
+    // Browser and address counters trip long before the IP ceiling.
+    expect(CODE_BROWSER_PER_TEN_MINUTES).toBeLessThan(CODE_IP_PER_TEN_MINUTES);
+    expect(CONFIRM_BROWSER_PER_TEN_MINUTES).toBeLessThan(
+      CONFIRM_IP_PER_TEN_MINUTES,
+    );
+    expect(ADDRESS_CODE_PER_HOUR).toBeLessThan(CODE_IP_PER_TEN_MINUTES * 6);
   });
 });
 
