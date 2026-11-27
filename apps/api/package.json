@@ -25,6 +25,7 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "support:retention": "ts-node src/scripts/support-retention.ts",
+    "auth:cleanup": "ts-node src/scripts/auth-cleanup.ts",
     "seed:support-fixtures": "ts-node src/scripts/seed-support-fixtures.ts"
   },
   "dependencies": {
@@ -46,6 +47,7 @@
     "class-validator": "^0.15.1",
     "clsx": "^2.1.1",
     "cookie-parser": "^1.4.7",
+    "google-auth-library": "^11.3.4",
     "helmet": "^8.2.0",
     "ioredis": "^5.11.1",
     "multer": "^2.5.0",

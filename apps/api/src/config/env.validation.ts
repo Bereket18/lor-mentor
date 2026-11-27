@@ -24,6 +24,16 @@ function looksLikePlaceholder(value: unknown): boolean {
   );
 }
 
+/** Environment values arrive as unknown; only a string can be an env value. */
+function stringValue(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+/** Strict flag reader: only the literal (case-insensitive) string "true". */
+function flagIsTrue(value: unknown): boolean {
+  return stringValue(value).trim().toLowerCase() === 'true';
+}
+
 // A bare DNS hostname, optionally prefixed with the RFC 6265 dot form. This
 // rejects schemes, ports, paths, wildcards, whitespace, and malformed labels
 // before the value can reach res.cookie()/res.clearCookie().
@@ -354,6 +364,131 @@ export function validateEnv(
   const uploadDirProblem = validateSupportUploadDir(config.SUPPORT_UPLOAD_DIR);
   if (uploadDirProblem) {
     errors.push(uploadDirProblem);
+  }
+
+  // Passwordless sign-in flags are strict booleans, defaulting to off. When the
+  // email method is switched on, its hashing pepper is mandatory: a missing
+  // pepper would silently fall back to an unpeppered hash, which is not the
+  // reviewed design.
+  for (const key of ['AUTH_GOOGLE_ENABLED', 'AUTH_EMAIL_LINK_ENABLED']) {
+    const value = config[key];
+    if (value === undefined || value === null || value === '') continue;
+    const normalized = stringValue(value).trim().toLowerCase();
+    if (normalized !== 'true' && normalized !== 'false') {
+      errors.push(`${key} must be either "true" or "false"`);
+    }
+  }
+
+  const emailLinkEnabled = flagIsTrue(config.AUTH_EMAIL_LINK_ENABLED);
+  if (emailLinkEnabled) {
+    for (const key of [
+      'AUTH_CODE_PEPPER',
+      'AUTH_RATE_KEY_SECRET',
+      'AUTH_TRANSIENT_ENCRYPTION_KEY',
+    ]) {
+      const value = config[key];
+      if (typeof value !== 'string' || value.trim().length < 32) {
+        errors.push(
+          `${key} must be at least 32 characters when AUTH_EMAIL_LINK_ENABLED is true`,
+        );
+      } else if (looksLikePlaceholder(value)) {
+        errors.push(
+          `${key} must not use a placeholder when AUTH_EMAIL_LINK_ENABLED is true`,
+        );
+      }
+    }
+
+    // Each secret has a different job: pepper binds code hashes, the rate key
+    // keys address HMACs, and the encryption key protects queued mail. Reusing
+    // one value would widen the blast radius of a single leak.
+    const emailSecrets = [
+      'AUTH_CODE_PEPPER',
+      'AUTH_RATE_KEY_SECRET',
+      'AUTH_TRANSIENT_ENCRYPTION_KEY',
+    ].map((key) => stringValue(config[key]).trim());
+    if (new Set(emailSecrets).size !== emailSecrets.length) {
+      errors.push(
+        'AUTH_CODE_PEPPER, AUTH_RATE_KEY_SECRET and AUTH_TRANSIENT_ENCRYPTION_KEY must be independent secrets',
+      );
+    }
+
+    // Mail transport must exist before the flag is advertised (P1-11).
+    // MailService throws only when a send is attempted, and the worker records
+    // that as a delivery failure, so without this a deployment can look
+    // "enabled" while every sign-in email is dropped. Production already
+    // requires these for password reset; this covers every environment.
+    const smtpPort = stringValue(config.SMTP_PORT).trim();
+    if (smtpPort) {
+      const port = Number(smtpPort);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        errors.push('SMTP_PORT must be an integer between 1 and 65535');
+      }
+    }
+    if (!isProd) {
+      for (const key of [
+        'SMTP_HOST',
+        'SMTP_USER',
+        'SMTP_PASS',
+        'SMTP_FROM',
+      ]) {
+        if (!stringValue(config[key]).trim()) {
+          errors.push(
+            `${key} is required when AUTH_EMAIL_LINK_ENABLED is true; the sign-in worker must be able to send mail`,
+          );
+        }
+      }
+    }
+  }
+
+  // Google sign-in is implemented (Phase 3). When it is switched on, its OIDC
+  // client credentials and the key that seals OAuth transactions must exist:
+  // without them the routes would advertise a method that cannot complete.
+  if (flagIsTrue(config.AUTH_GOOGLE_ENABLED)) {
+    for (const key of ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']) {
+      const value = config[key];
+      if (typeof value !== 'string' || !value.trim()) {
+        errors.push(
+          `${key} is required when AUTH_GOOGLE_ENABLED is true`,
+        );
+      } else if (looksLikePlaceholder(value)) {
+        errors.push(
+          `${key} must not use a placeholder when AUTH_GOOGLE_ENABLED is true`,
+        );
+      }
+    }
+
+    const transientKey = stringValue(
+      config.AUTH_TRANSIENT_ENCRYPTION_KEY,
+    ).trim();
+    if (transientKey.length < 32) {
+      errors.push(
+        'AUTH_TRANSIENT_ENCRYPTION_KEY must be at least 32 characters when AUTH_GOOGLE_ENABLED is true',
+      );
+    } else if (looksLikePlaceholder(transientKey)) {
+      errors.push(
+        'AUTH_TRANSIENT_ENCRYPTION_KEY must not use a placeholder when AUTH_GOOGLE_ENABLED is true',
+      );
+    }
+
+    // The redirect URI is optional (it is derived from WEB_PUBLIC_URL), but an
+    // explicit value must be an absolute URL and must be HTTPS in production:
+    // it is where Google returns the authorization code.
+    const redirectUri = stringValue(config.GOOGLE_REDIRECT_URI).trim();
+    if (redirectUri) {
+      let parsed: URL | null = null;
+      try {
+        parsed = new URL(redirectUri);
+      } catch {
+        errors.push('GOOGLE_REDIRECT_URI must be an absolute URL');
+      }
+      if (parsed) {
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          errors.push('GOOGLE_REDIRECT_URI must use http or https');
+        } else if (isProd && parsed.protocol !== 'https:') {
+          errors.push('GOOGLE_REDIRECT_URI must use https in production');
+        }
+      }
+    }
   }
 
   if (errors.length > 0) {

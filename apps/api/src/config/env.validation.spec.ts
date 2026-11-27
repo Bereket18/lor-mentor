@@ -269,9 +269,7 @@ describe('validateEnv', () => {
           ...secureProductionConfig,
           TRUST_PROXY: trustProxy,
         }),
-      ).toThrow(
-        /TRUST_PROXY must be a non-negative integer \(proxy hops\)/,
-      );
+      ).toThrow(/TRUST_PROXY must be a non-negative integer \(proxy hops\)/);
     },
   );
 
@@ -407,5 +405,185 @@ describe('validateEnv', () => {
     ).toThrow(
       /RECEIPT_VERIFIER_TIMEOUT_MS must be an integer between 5000 and 120000/,
     );
+  });
+
+  it('requires Google client credentials when Google sign-in is enabled', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        JWT_ACCESS_SECRET: 'test-access',
+        JWT_REFRESH_SECRET: 'test-refresh',
+        DATABASE_URL: 'postgresql://localhost/test',
+        AUTH_GOOGLE_ENABLED: 'TRUE',
+        AUTH_TRANSIENT_ENCRYPTION_KEY: 'k'.repeat(32),
+      }),
+    ).toThrow(/GOOGLE_CLIENT_ID is required when AUTH_GOOGLE_ENABLED is true/);
+  });
+
+  it('requires the transaction key when Google sign-in is enabled', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        JWT_ACCESS_SECRET: 'test-access',
+        JWT_REFRESH_SECRET: 'test-refresh',
+        DATABASE_URL: 'postgresql://localhost/test',
+        AUTH_GOOGLE_ENABLED: 'true',
+        GOOGLE_CLIENT_ID: 'client-id.apps.googleusercontent.com',
+        GOOGLE_CLIENT_SECRET: 'client-secret',
+      }),
+    ).toThrow(
+      /AUTH_TRANSIENT_ENCRYPTION_KEY must be at least 32 characters when AUTH_GOOGLE_ENABLED is true/,
+    );
+  });
+
+  it('accepts a fully configured Google sign-in', () => {
+    const config = {
+      NODE_ENV: 'test',
+      JWT_ACCESS_SECRET: 'test-access',
+      JWT_REFRESH_SECRET: 'test-refresh',
+      DATABASE_URL: 'postgresql://localhost/test',
+      AUTH_GOOGLE_ENABLED: 'true',
+      GOOGLE_CLIENT_ID: 'client-id.apps.googleusercontent.com',
+      GOOGLE_CLIENT_SECRET: 'client-secret',
+      GOOGLE_REDIRECT_URI: 'https://app.example.com/auth/google/callback',
+      AUTH_TRANSIENT_ENCRYPTION_KEY: 'k'.repeat(32),
+    };
+
+    expect(validateEnv({ ...config })).toEqual(config);
+  });
+
+  it('rejects a non-absolute Google redirect URI', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        JWT_ACCESS_SECRET: 'test-access',
+        JWT_REFRESH_SECRET: 'test-refresh',
+        DATABASE_URL: 'postgresql://localhost/test',
+        AUTH_GOOGLE_ENABLED: 'true',
+        GOOGLE_CLIENT_ID: 'client-id.apps.googleusercontent.com',
+        GOOGLE_CLIENT_SECRET: 'client-secret',
+        GOOGLE_REDIRECT_URI: '/auth/google/callback',
+        AUTH_TRANSIENT_ENCRYPTION_KEY: 'k'.repeat(32),
+      }),
+    ).toThrow(/GOOGLE_REDIRECT_URI must be an absolute URL/);
+  });
+
+  it('requires HTTPS for the Google redirect URI in production', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'production',
+        JWT_ACCESS_SECRET: 'prod-access',
+        JWT_REFRESH_SECRET: 'prod-refresh',
+        DATABASE_URL: 'postgresql://localhost/prod',
+        AUTH_GOOGLE_ENABLED: 'true',
+        GOOGLE_CLIENT_ID: 'client-id.apps.googleusercontent.com',
+        GOOGLE_CLIENT_SECRET: 'client-secret',
+        GOOGLE_REDIRECT_URI: 'http://app.example.com/auth/google/callback',
+        AUTH_TRANSIENT_ENCRYPTION_KEY: 'k'.repeat(32),
+      }),
+    ).toThrow(/GOOGLE_REDIRECT_URI must use https in production/);
+  });
+
+  it('still accepts an explicit false Google flag', () => {
+    const config = {
+      NODE_ENV: 'test',
+      JWT_ACCESS_SECRET: 'test-access',
+      JWT_REFRESH_SECRET: 'test-refresh',
+      DATABASE_URL: 'postgresql://localhost/test',
+      AUTH_GOOGLE_ENABLED: 'false',
+    };
+
+    expect(validateEnv({ ...config })).toEqual(config);
+  });
+
+  it('requires the transient encryption key when email sign-in is enabled', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        JWT_ACCESS_SECRET: 'test-access',
+        JWT_REFRESH_SECRET: 'test-refresh',
+        DATABASE_URL: 'postgresql://localhost/test',
+        AUTH_EMAIL_LINK_ENABLED: 'true',
+        AUTH_CODE_PEPPER: 'p'.repeat(32),
+        AUTH_RATE_KEY_SECRET: 'r'.repeat(32),
+      }),
+    ).toThrow(
+      /AUTH_TRANSIENT_ENCRYPTION_KEY must be at least 32 characters when AUTH_EMAIL_LINK_ENABLED is true/,
+    );
+  });
+
+  it('rejects reused passwordless secrets', () => {
+    const shared = 's'.repeat(32);
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        JWT_ACCESS_SECRET: 'test-access',
+        JWT_REFRESH_SECRET: 'test-refresh',
+        DATABASE_URL: 'postgresql://localhost/test',
+        AUTH_EMAIL_LINK_ENABLED: 'true',
+        AUTH_CODE_PEPPER: shared,
+        AUTH_RATE_KEY_SECRET: shared,
+        AUTH_TRANSIENT_ENCRYPTION_KEY: shared,
+      }),
+    ).toThrow(
+      /AUTH_CODE_PEPPER, AUTH_RATE_KEY_SECRET and AUTH_TRANSIENT_ENCRYPTION_KEY must be independent secrets/,
+    );
+  });
+
+  it('accepts a complete passwordless email configuration', () => {
+    const config = {
+      NODE_ENV: 'test',
+      JWT_ACCESS_SECRET: 'test-access',
+      JWT_REFRESH_SECRET: 'test-refresh',
+      DATABASE_URL: 'postgresql://localhost/test',
+      AUTH_EMAIL_LINK_ENABLED: 'true',
+      AUTH_CODE_PEPPER: 'p'.repeat(32),
+      AUTH_RATE_KEY_SECRET: 'r'.repeat(32),
+      AUTH_TRANSIENT_ENCRYPTION_KEY: 'e'.repeat(32),
+      SMTP_HOST: 'smtp.example.com',
+      SMTP_PORT: '1025',
+      SMTP_USER: 'mailer',
+      SMTP_PASS: 'mailer-secret',
+      SMTP_FROM: 'no-reply@example.com',
+    };
+
+    expect(validateEnv({ ...config })).toEqual(config);
+  });
+
+  it('requires a usable mail transport when email sign-in is enabled', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        JWT_ACCESS_SECRET: 'test-access',
+        JWT_REFRESH_SECRET: 'test-refresh',
+        DATABASE_URL: 'postgresql://localhost/test',
+        AUTH_EMAIL_LINK_ENABLED: 'true',
+        AUTH_CODE_PEPPER: 'p'.repeat(32),
+        AUTH_RATE_KEY_SECRET: 'r'.repeat(32),
+        AUTH_TRANSIENT_ENCRYPTION_KEY: 'e'.repeat(32),
+      }),
+    ).toThrow(
+      /SMTP_HOST is required when AUTH_EMAIL_LINK_ENABLED is true[\s\S]*SMTP_USER is required[\s\S]*SMTP_PASS is required[\s\S]*SMTP_FROM is required/,
+    );
+  });
+
+  it('rejects an invalid SMTP_PORT when email sign-in is enabled', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        JWT_ACCESS_SECRET: 'test-access',
+        JWT_REFRESH_SECRET: 'test-refresh',
+        DATABASE_URL: 'postgresql://localhost/test',
+        AUTH_EMAIL_LINK_ENABLED: 'true',
+        AUTH_CODE_PEPPER: 'p'.repeat(32),
+        AUTH_RATE_KEY_SECRET: 'r'.repeat(32),
+        AUTH_TRANSIENT_ENCRYPTION_KEY: 'e'.repeat(32),
+        SMTP_HOST: 'smtp.example.com',
+        SMTP_USER: 'mailer',
+        SMTP_PASS: 'mailer-secret',
+        SMTP_FROM: 'no-reply@example.com',
+        SMTP_PORT: '70000',
+      }),
+    ).toThrow(/SMTP_PORT must be an integer between 1 and 65535/);
   });
 });

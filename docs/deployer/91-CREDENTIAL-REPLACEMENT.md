@@ -28,6 +28,7 @@ means who should hold it after handover; "where it lives" is where you change it
 | Git repository | GitLab `bereketadamsseged/lor-mentor-edu`; GitHub mirror `Bereket18/lor-mentor` | College | Fork/transfer to a college namespace, then re-point the server's `origin` (§4.3) |
 | Resend (email) | Resend account of the previous owner, with the sending domain verified | College | Create a college Resend account, re-verify the domain, new API key (§4.4) |
 | Google AI Studio (Gemini) | API key created by the previous owner | College | New key in a college Google account (§4.5) |
+| Google Cloud OAuth client (sign-in) | OAuth client created by the previous owner, if Google sign-in is on | College | New OAuth 2.0 web client in a college Google Cloud project (§4.15) |
 | Chapa (card/Telebirr) | Merchant account of the previous owner | College | New merchant account, KYC in the college's name, settlement to the college's bank account (§4.6) |
 | Sentry (error tracking, optional) | Project of the previous owner | College | New project, new DSN (§4.7) |
 | Cheki (receipt source, optional) | Third-party integration, no login in this repo | College | Confirm the college's agreement with Cheki; nothing to paste into the app except `CHEKI_*` settings (§4.8) |
@@ -48,6 +49,10 @@ commit them, never paste them into chat or a ticket.
 | `RECEIPT_VERIFIER_TOKEN` | API ↔ verifier | `openssl rand -hex 24`; Compose passes it to both sides (§4.11) |
 | `SUPER_ADMIN_PASSWORD` | first admin login | Set before the first seed; change again in the UI (§4.12) |
 | `SMTP_PASS` | email | The **new** Resend API key (§4.4) |
+| `AUTH_CODE_PEPPER` | passwordless code hashing | A new `openssl rand -hex 32`; invalidates every pending code and link (§4.16) |
+| `AUTH_RATE_KEY_SECRET` | passwordless rate-limit keys | A different `openssl rand -hex 32`; budgets reset (§4.16) |
+| `AUTH_TRANSIENT_ENCRYPTION_KEY` | queued sign-in mail and OAuth transactions | A third `openssl rand -hex 32`; abandons queued mail and in-flight OAuth (§4.16) |
+| `GOOGLE_CLIENT_SECRET` | Google sign-in code exchange | The **new** OAuth client secret from the college's Google Cloud project (§4.15) |
 | `GEMINI_API_KEY` | AI features | The **new** Google AI Studio key (§4.5) |
 | `CHAPA_SECRET_KEY` / `CHAPA_WEBHOOK_SECRET` | payments | The **new** Chapa live key + webhook secret (§4.6) |
 | `SENTRY_DSN` | error reporting | The **new** Sentry DSN (§4.7) |
@@ -78,8 +83,8 @@ and come back.
 |---|---|---|
 | A | Transfer the **domain** and **VPS** | Everything else (email, TLS, payments) depends on the domain and the server |
 | B | Move the **Git repository** and add the college's SSH key | You need to be able to deploy before you change application secrets |
-| C | Create the **new third-party accounts** (Resend, Gemini, Chapa, Sentry) | The new values must exist before you can put them in `.env.production` |
-| D | **Generate server secrets** and update `.env.production` | One editing session, one restart |
+| C | Create the **new third-party accounts** (Resend, Gemini, Chapa, Sentry, and the Google Cloud OAuth client if Google sign-in is on) | The new values must exist before you can put them in `.env.production` |
+| D | **Generate server secrets** (JWT, verifier, database, and the three `AUTH_*` passwordless secrets) and update `.env.production` | One editing session, one restart |
 | E | Create the **college's administrator** and bank accounts | The site is ready for the college to log in |
 | F | **Revoke** the previous owner's access | Only after phases A–E are verified |
 | G | **Verify** with the smoke test | The handover is done when the checklist is green |
@@ -352,6 +357,82 @@ digits.
 uses its fallback address — which may still be the previous owner's. Set it to
 the college's mailbox.
 
+### 4.15 Google Cloud OAuth client (passwordless Google sign-in)
+
+Only needed if the college wants Google sign-in (`AUTH_GOOGLE_ENABLED=true`); it
+ships **off**. The previous owner's client must not be reused: their project
+could revoke or reconfigure it.
+
+1. Sign in to the [Google Cloud console](https://console.cloud.google.com/) with
+   a college Google account.
+2. Create (or choose) a project the college owns, then configure the OAuth
+   consent screen: **External**, the college's app name, support address and
+   logo, and the college's domain as an authorised domain. Add the scopes the
+   app requests (OpenID `openid`, `email`, `profile`).
+3. Go to **APIs & Services → Credentials → Create credentials → OAuth client
+   ID → Web application**.
+4. Add the authorised redirect URI exactly:
+   `https://<web-host>/auth/google/callback` (must match `GOOGLE_REDIRECT_URI`,
+   or the default derived from `WEB_PUBLIC_URL`). Add the matching origin too.
+5. Copy the client ID and client secret into `.env.production`:
+
+   ```env
+   AUTH_GOOGLE_ENABLED=true
+   GOOGLE_CLIENT_ID=<new client id>
+   GOOGLE_CLIENT_SECRET=<new client secret>
+   GOOGLE_REDIRECT_URI=
+   ```
+
+6. Restart the API and complete one Google sign-in end-to-end. Then delete the
+   previous owner's OAuth client and remove their access to the project.
+
+Google sign-in also needs a ≥32-character `AUTH_TRANSIENT_ENCRYPTION_KEY`
+(§4.16): it seals the OAuth transaction (PKCE verifier and nonce). The API
+refuses to boot if the client credentials or the key are missing while the flag
+is on.
+
+### 4.16 Passwordless auth secrets
+
+Three generated secrets back email-link sign-in; generate fresh ones for the
+college and keep them distinct from each other and from every other secret:
+
+```bash
+openssl rand -hex 32   # AUTH_CODE_PEPPER
+openssl rand -hex 32   # AUTH_RATE_KEY_SECRET   (a different value)
+openssl rand -hex 32   # AUTH_TRANSIENT_ENCRYPTION_KEY   (a third value)
+```
+
+```env
+AUTH_CODE_PEPPER=<new value>
+AUTH_RATE_KEY_SECRET=<new value>
+AUTH_TRANSIENT_ENCRYPTION_KEY=<new value>
+```
+
+Why three, and what a replacement does:
+
+- `AUTH_CODE_PEPPER` peppers the HMAC around stored six-digit codes, so a
+  database read alone cannot enumerate the code space. Replacing it invalidates
+  every pending code and link; existing sessions are unaffected.
+- `AUTH_RATE_KEY_SECRET` keys the address HMACs used in rate-limit bookkeeping,
+  so raw addresses are never storage keys. Replacing it resets the effective
+  budgets for the current window.
+- `AUTH_TRANSIENT_ENCRYPTION_KEY` encrypts queued sign-in mail (so Redis never
+  holds a code or link) and seals OAuth transactions. Replacing it abandons
+  queued mail and in-flight OAuth sign-ins; those users start again.
+
+After the swap, run the retention sweep once by hand so rows the rotation left
+behind go now (the API also sweeps hourly in-process, advisory-locked against a
+second runner):
+
+```bash
+cd apps/api
+npm run auth:cleanup             # dry run
+npm run auth:cleanup -- --apply  # delete
+```
+
+Full rotation effects and the deploy-time checklist:
+[90-SECRET-ROTATION.md](90-SECRET-ROTATION.md) step 3.
+
 ---
 
 ## 5. Remove the old password from `aicheck.mjs`
@@ -443,6 +524,11 @@ Then, in the browser:
 - [ ] Register a test student → the verification code arrives **from the college
       address** and lands in the inbox.
 - [ ] Forgot password → the reset link arrives and works.
+- [ ] Email-link sign-in and the six-digit code both complete, and the link
+      preview page shows the address before it is confirmed (if enabled).
+- [ ] `npm run auth:cleanup` dry run reports counts without deleting fresh rows.
+- [ ] If Google sign-in is enabled: one Google sign-in completes with the new
+      client secret.
 - [ ] AI tutor / flashcards / quiz answer (proves the Gemini key).
 - [ ] A bank-transfer reference verifies, or lands in admin review; approving it
       generates a PDF receipt with the **college's name**.

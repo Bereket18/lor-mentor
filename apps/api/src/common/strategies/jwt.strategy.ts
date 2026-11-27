@@ -4,6 +4,10 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import { UsersService } from '../../modules/users/users.service';
+import {
+  isPasswordOnlyAccount,
+  PASSWORD_ONLY_SESSION_MESSAGE,
+} from '../../modules/auth/auth-policy';
 import type { RequestUser } from '../types/request-user';
 
 // What is inside our JWT token payload
@@ -12,6 +16,10 @@ interface JwtPayload {
   sub: string; // user ID
   email: string;
   role: string;
+  /** Session version at issue time; absent on tokens minted before this field. */
+  ver?: number;
+  /** Authentication method; absent on legacy password tokens. */
+  am?: string;
 }
 
 @Injectable()
@@ -66,6 +74,27 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
 
     if (!user.isActive) {
       throw new UnauthorizedException('Your account has been deactivated');
+    }
+
+    // Session version: a password reset or account recovery increments the
+    // column, which invalidates every access token minted before it. Legacy
+    // tokens without the claim are treated as version 0, which is correct while
+    // an account has never been revoked.
+    const version = payload.ver ?? 0;
+    if (version !== user.sessionVersion) {
+      throw new UnauthorizedException(
+        'Session has been revoked. Please sign in again.',
+      );
+    }
+
+    // Administrators and anatomy reviewers may only hold password sessions.
+    // Checked here as well as at issue and refresh time, so a promotion or a
+    // reviewer grant takes effect on the very next request instead of at token
+    // expiry. The row above is the current one; the token never carries either
+    // flag.
+    const method = payload.am ?? 'PASSWORD';
+    if (method !== 'PASSWORD' && isPasswordOnlyAccount(user)) {
+      throw new UnauthorizedException(PASSWORD_ONLY_SESSION_MESSAGE);
     }
 
     // This gets attached to request.user everywhere

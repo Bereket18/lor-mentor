@@ -52,6 +52,28 @@ function sentMessage(): SentMessage {
   return mockSendMail.mock.calls[0][0] as SentMessage;
 }
 
+describe('MailService.sendLegacyPasswordRecoveryNotice', () => {
+  beforeEach(() => {
+    mockSendMail.mockReset();
+    mockCreateTransport.mockClear();
+    mockSendMail.mockResolvedValue({ messageId: 'test' });
+  });
+
+  it('tells the owner the old password was disabled and where to reset it', async () => {
+    await serviceWith().sendLegacyPasswordRecoveryNotice('owner@example.com');
+
+    const message = sentMessage();
+    expect(message.to).toBe('owner@example.com');
+    for (const body of [message.text, message.html, message.subject]) {
+      expect(body).not.toMatch(/token/i);
+      expect(body).not.toMatch(/https?:\/\//);
+    }
+    expect(message.text).toContain('We signed you in');
+    expect(message.text).toContain('old password was disabled');
+    expect(message.text).toContain('Profile');
+  });
+});
+
 describe('MailService.sendEmailVerification', () => {
   beforeEach(() => {
     mockSendMail.mockReset();
@@ -223,11 +245,7 @@ describe('MailService.sendEmailVerification', () => {
     mockSendMail.mockRejectedValue(new Error('SMTP rejected'));
 
     await expect(
-      serviceWith().sendEmailVerification(
-        'student@example.com',
-        '428193',
-        15,
-      ),
+      serviceWith().sendEmailVerification('student@example.com', '428193', 15),
     ).rejects.toThrow('SMTP rejected');
   });
 });
