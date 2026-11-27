@@ -981,7 +981,7 @@ self-reported.
 | D-5 | Legacy unverified-password recovery shows the exact notice "We signed you in. Your old password was disabled; set a new one in Profile", sends a notification email, and retains `AUTH_PREHIJACK_RECOVERED`. | `legacyPasswordRecovery` marker on the grant carried through profile completion; `MailService.sendLegacyPasswordRecoveryNotice`; `AUTH_PREHIJACK_NOTICE_FAILED` on mail failure | `37d8843` | Closed |
 | D-6 | Deployer docs 60/90/91 must cover the four auth secrets, generation/independence/rotation effects, Google Cloud setup, the in-process cleanup and the manual `auth:cleanup`. | Sections added to `60-ENVIRONMENT-VARIABLES.md`, `90-SECRET-ROTATION.md`, `91-CREDENTIAL-REPLACEMENT.md` | `3d60d28` | Closed |
 | D-7 | Reconcile this design document with the implemented decisions, add this log, and label un-re-executed section 12 items self-reported. | This revision | (this commit) | Closed |
-| D-8 | Run the full Phase 4 gate matrix in an environment with enough memory and save the results under `C:\Users\berek\Desktop\lor-backups\gate-evidence\`. | Pending | — | Open |
+| D-8 | Run the full Phase 4 gate matrix in an environment with enough memory and save the results under `C:\Users\berek\Desktop\lor-backups\gate-evidence\`. | `gate-evidence\feat-passwordless-login-26d6832.md` — matrix green at `26d6832` | `26d6832` | Closed |
 
-D-7 is documentation only. D-8 is the only open item from this pass; the Phase 4
+D-7 and D-8 record the design reconciliation and the gate evidence. The Phase 4
 staging gate in section 10 remains the production-enablement blocker.
