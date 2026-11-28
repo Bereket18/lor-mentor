@@ -117,6 +117,10 @@
   --state-success: #10B981;
   --state-warning: #F59E0B;
   --state-error: #EF4444;
+  /* Blue marks "the ball is in your court" (a ticket waiting on the student).
+     Kept distinct from the teal accent so a status is never read as branding. */
+  --state-info: #38BDF8;
+  --state-info-dim: rgba(56, 189, 248, 0.12);
 
   /* -- Glassmorphism -------------------------------------------- */
   --glass-bg: rgba(15, 23, 42, 0.6);
@@ -160,6 +164,9 @@
   --state-success:  #0D6B4E;
   --state-warning:  #B45309;
   --state-error:    #B91C1C;
+  /* 5.9:1 on the tint above; same role as the dark-mode blue. */
+  --state-info:     #075985;
+  --state-info-dim: rgba(7, 89, 133, 0.10);
   --glass-bg:       rgba(255, 255, 255, 0.75);
   --glass-border:   rgba(0, 0, 0, 0.06);
 }

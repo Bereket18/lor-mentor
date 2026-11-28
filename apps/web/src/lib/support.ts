@@ -50,8 +50,9 @@ export const SUPPORT_STATUS_META: Record<
   },
   AWAITING_STUDENT: {
     label: "Waiting for you",
-    color: "var(--teal-text)",
-    background: "var(--teal-dim)",
+    // Blue: the ticket is waiting on the student, not the college.
+    color: "var(--state-info)",
+    background: "var(--state-info-dim)",
   },
   RESOLVED: {
     label: "Resolved",
@@ -70,14 +71,12 @@ export const SUPPORT_STATUS_META: Record<
 export const SUPPORT_ADMIN_STATUS_META: typeof SUPPORT_STATUS_META = {
   ...SUPPORT_STATUS_META,
   AWAITING_STUDENT: {
+    ...SUPPORT_STATUS_META.AWAITING_STUDENT,
     label: "Waiting for student",
-    color: "var(--teal-text)",
-    background: "var(--teal-dim)",
   },
   OPEN: {
+    ...SUPPORT_STATUS_META.OPEN,
     label: "Needs an answer",
-    color: "var(--state-warning)",
-    background: "rgba(245, 158, 11, 0.12)",
   },
 };
 

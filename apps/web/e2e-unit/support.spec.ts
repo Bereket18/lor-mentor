@@ -71,6 +71,37 @@ test.describe("labels", () => {
   });
 });
 
+test.describe("status colours", () => {
+  test("each status maps to its required colour role", () => {
+    // Open amber, waiting-on-student blue, resolved green, closed gray.
+    expect(SUPPORT_STATUS_META.OPEN.color).toContain("state-warning");
+    expect(SUPPORT_STATUS_META.AWAITING_STUDENT.color).toContain("state-info");
+    expect(SUPPORT_STATUS_META.RESOLVED.color).toContain("state-success");
+    expect(SUPPORT_STATUS_META.CLOSED.color).toContain("text-secondary");
+  });
+
+  test("the waiting-on-student blue is not the teal accent", () => {
+    // A status colour must read as status, never as branding.
+    expect(SUPPORT_STATUS_META.AWAITING_STUDENT.color).not.toContain("teal");
+  });
+
+  test("the admin view uses the same colour as the student view", () => {
+    for (const status of [
+      "OPEN",
+      "AWAITING_STUDENT",
+      "RESOLVED",
+      "CLOSED",
+    ] as const) {
+      expect(SUPPORT_ADMIN_STATUS_META[status].color).toBe(
+        SUPPORT_STATUS_META[status].color,
+      );
+      expect(SUPPORT_ADMIN_STATUS_META[status].background).toBe(
+        SUPPORT_STATUS_META[status].background,
+      );
+    }
+  });
+});
+
 test.describe("apiErrorMessage", () => {
   test("uses a single validation message", () => {
     expect(
