@@ -4,7 +4,13 @@ import { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Loader2, MessageSquarePlus, Send } from "lucide-react";
+import {
+  ArrowLeft,
+  Loader2,
+  MessageSquarePlus,
+  Send,
+  ShieldAlert,
+} from "lucide-react";
 import { toast } from "sonner";
 import api from "@/lib/api";
 import {
@@ -17,6 +23,7 @@ import type {
   OwnPayment,
   PagedResult,
   StudentTicketDetail,
+  StudentTicketSummary,
   SupportCategory,
 } from "@/lib/support-types";
 import { Select } from "@/components/ui/select";
@@ -44,15 +51,24 @@ function NewTicketForm() {
   const router = useRouter();
   const params = useSearchParams();
 
-  const initialCategory = SUPPORT_CATEGORY_OPTIONS.some(
-    (option) => option.value === params.get("category"),
+  // No preselected topic: the student has to say what the ticket is about.
+  // A link may still preselect one (the payment entry point does), in which
+  // case the query string is honoured.
+  const requestedCategory = params.get("category");
+  const initialCategory: SupportCategory | "" = SUPPORT_CATEGORY_OPTIONS.some(
+    (option) => option.value === requestedCategory,
   )
-    ? (params.get("category") as SupportCategory)
-    : "OTHER";
+    ? (requestedCategory as SupportCategory)
+    : "";
 
   const [subject, setSubject] = useState(params.get("subject") ?? "");
-  const [category, setCategory] = useState<SupportCategory>(initialCategory);
-  const [reference, setReference] = useState(params.get("reference") ?? "");
+  const [category, setCategory] = useState<SupportCategory | "">(
+    initialCategory,
+  );
+  // The earlier ticket the student says this one follows on from, if any. Only
+  // the ticket number is sent as the free-text `reference` hint; the API never
+  // treats it as an identifier or links the two records.
+  const [relatedTicketId, setRelatedTicketId] = useState("");
   const [body, setBody] = useState("");
   const [paymentId, setPaymentId] = useState(params.get("payment") ?? "");
   const [files, setFiles] = useState<File[]>([]);
@@ -92,14 +108,49 @@ function NewTicketForm() {
     [payments],
   );
 
+  // The student's own earlier tickets, offered as "Related ticket". Same cache
+  // key as the help-centre list, so opening this page after the list is
+  // instant and both show the same rows.
+  const ticketsQuery = useQuery({
+    queryKey: ["support", "tickets"],
+    queryFn: async () =>
+      (
+        await api.get<PagedResult<StudentTicketSummary>>("/support/tickets")
+      ).data ?? { items: [], total: 0 },
+    staleTime: 60_000,
+  });
+
+  const earlierTickets = useMemo(
+    () => ticketsQuery.data?.items ?? [],
+    [ticketsQuery.data],
+  );
+  const ticketOptions = useMemo(
+    () => [
+      { value: "none", label: "No earlier ticket" },
+      ...earlierTickets.map((ticket) => ({
+        value: ticket.id,
+        label: `${ticket.ticketNumber} · ${ticket.subject}`,
+      })),
+    ],
+    [earlierTickets],
+  );
+
   const createTicket = useMutation({
     mutationFn: async () => {
       const form = new FormData();
       form.append("subject", subject.trim());
       form.append("category", category);
-      if (reference.trim()) form.append("reference", reference.trim());
-      // The API re-checks that this payment belongs to the caller.
-      if (paymentId) form.append("paymentId", paymentId);
+      // A related payment and a related ticket are alternative descriptions of
+      // the same thing, so only one is ever sent: the payment link wins.
+      if (paymentId) {
+        // The API re-checks that this payment belongs to the caller.
+        form.append("paymentId", paymentId);
+      } else {
+        const related = earlierTickets.find(
+          (ticket) => ticket.id === relatedTicketId,
+        );
+        if (related) form.append("reference", related.ticketNumber);
+      }
       form.append("body", body.trim());
       for (const file of files) form.append("attachments", file);
 
@@ -120,6 +171,7 @@ function NewTicketForm() {
 
   const canSubmit =
     subject.trim().length >= 4 &&
+    category !== "" &&
     body.trim().length >= 10 &&
     !createTicket.isPending;
 
@@ -184,13 +236,15 @@ function NewTicketForm() {
               className="mb-1 block text-xs font-medium"
               style={{ color: "var(--text-secondary)" }}
             >
-              Topic
+              Topic{" "}
+              <span style={{ color: "var(--text-secondary)" }}>(required)</span>
             </span>
             <Select
               value={category}
               onValueChange={(value) => setCategory(value as SupportCategory)}
               options={SUPPORT_CATEGORY_OPTIONS}
               ariaLabel="Topic"
+              placeholder="Choose a topic"
             />
           </div>
 
@@ -233,25 +287,36 @@ function NewTicketForm() {
             )}
           </div>
 
-          <div className="sm:col-span-2">
-            <label
-              htmlFor="ticket-reference"
-              className="mb-1 block text-xs font-medium"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              Payment reference or ticket number{" "}
-              <span style={{ color: "var(--text-secondary)" }}>(optional)</span>
-            </label>
-            <input
-              id="ticket-reference"
-              value={reference}
-              onChange={(event) => setReference(event.target.value)}
-              maxLength={120}
-              placeholder="e.g. FT260311ABC or T-000123"
-              className={`${FIELD_CLASS} h-11`}
-              style={fieldStyle()}
-            />
-          </div>
+          {!paymentId && (
+            <div className="sm:col-span-2">
+              <span
+                className="mb-1 block text-xs font-medium"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                Related ticket{" "}
+                <span style={{ color: "var(--text-secondary)" }}>(optional)</span>
+              </span>
+              <Select
+                value={relatedTicketId || "none"}
+                onValueChange={(value) =>
+                  setRelatedTicketId(value === "none" ? "" : value)
+                }
+                options={ticketOptions}
+                ariaLabel="Related ticket"
+                placeholder={
+                  ticketsQuery.isPending ? "Loading tickets..." : "No earlier ticket"
+                }
+              />
+              <p
+                className="mt-1 text-[11px]"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                Follow-up to something you already asked? Pick that ticket so the
+                college can read the history in one place. If you can still reply
+                there, reply there instead.
+              </p>
+            </div>
+          )}
         </div>
 
         <div>
@@ -282,6 +347,27 @@ function NewTicketForm() {
           >
             {body.length}/4000 · at least 10 characters
           </p>
+
+          {/* The password/card warning appears exactly once on this page, next
+              to where the student types, not twice in the footer as well. */}
+          <p
+            className="mt-2 flex items-start gap-2 rounded-lg border px-3 py-2 text-xs"
+            style={{
+              borderColor: "var(--glass-border)",
+              background: "var(--bg-elevated)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <ShieldAlert
+              className="mt-0.5 h-3.5 w-3.5 flex-shrink-0"
+              style={{ color: "var(--state-warning)" }}
+              aria-hidden="true"
+            />
+            <span>
+              Never include your password or full card number. College staff will
+              never ask for them.
+            </span>
+          </p>
         </div>
 
         <div>
@@ -303,7 +389,7 @@ function NewTicketForm() {
         <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4" style={{ borderColor: "var(--glass-border)" }}>
           <p className="max-w-md text-[11px]" style={{ color: "var(--text-secondary)" }}>
             By sending this you agree the college may contact you by email
-            about this ticket. Do not include passwords or full card numbers.
+            about this ticket.
           </p>
           <div className="flex items-center gap-3">
             <Link
