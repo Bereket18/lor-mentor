@@ -163,10 +163,25 @@ export function Topbar({ onMenuToggle, drawerOpen = false }: TopbarProps) {
         {/* Notifications — live unread count, links to /notifications */}
         <NotificationBell />
 
-        {/* Help and support. Hidden for administrators: the student help
-            centre redirects them, so their support entry point is the
-            "Support inbox" item in the sidebar. */}
-        {!isAdmin && (
+        {/* Help and support. Students get a small menu (help centre, tickets,
+            new ticket). Administrators answer tickets, so the same icon is a
+            direct link to the admin inbox — one entry point, matching the
+            single "Support inbox" item in the admin sidebar, rather than a
+            second, competing support destination. */}
+        {isAdmin ? (
+          <Link
+            href="/admin/support"
+            aria-label="Support inbox"
+            title="Support inbox"
+            className={cn(
+              "flex h-11 w-11 items-center justify-center rounded-xl transition-colors",
+              "hover:bg-[var(--teal-dim)] hover:text-[var(--text-primary)]",
+            )}
+            style={{ color: "var(--text-secondary)" }}
+          >
+            <CircleHelp className="h-5 w-5" aria-hidden="true" />
+          </Link>
+        ) : (
           <div ref={helpRef} className="relative">
             <button
               type="button"

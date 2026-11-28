@@ -2,9 +2,11 @@ import { expect, test } from "@playwright/test";
 import {
   apiErrorMessage,
   categoryLabel,
+  elapsedLabel,
   newPaymentTicketHref,
   newTicketHref,
   PAYMENT_SUPPORT_PENDING_HOURS,
+  queueWaitingLabel,
   relativeTime,
   shouldOfferPaymentSupport,
   SUPPORT_ADMIN_STATUS_META,
@@ -68,6 +70,43 @@ test.describe("labels", () => {
     expect(SUPPORT_ADMIN_STATUS_META.AWAITING_STUDENT.label).toBe(
       "Waiting for student",
     );
+  });
+});
+
+test.describe("queue waiting time", () => {
+  test("elapsed time reads as a duration, not a timestamp", () => {
+    expect(elapsedLabel(new Date(NOW - 30_000), NOW)).toBe("under a minute");
+    expect(elapsedLabel(new Date(NOW - 5 * 60_000), NOW)).toBe("5 min");
+    expect(elapsedLabel(new Date(NOW - 3 * 3_600_000), NOW)).toBe("3 h");
+    expect(elapsedLabel(new Date(NOW - 2 * 86_400_000), NOW)).toBe("2 d");
+    expect(elapsedLabel(new Date(NOW - 30 * 86_400_000), NOW)).toBe(
+      "over a week",
+    );
+    expect(elapsedLabel(null, NOW)).toBe("under a minute");
+  });
+
+  test("an unanswered ticket shows how long the student has waited", () => {
+    expect(
+      queueWaitingLabel(
+        { status: "OPEN", lastMessageAt: new Date(NOW - 90 * 60_000) },
+        NOW,
+      ),
+    ).toBe("Waiting 1 h");
+  });
+
+  test("a reply awaiting the student says so, and finished tickets show activity", () => {
+    expect(
+      queueWaitingLabel(
+        { status: "AWAITING_STUDENT", lastMessageAt: new Date(NOW - 2 * 86_400_000) },
+        NOW,
+      ),
+    ).toBe("With student 2 d");
+    expect(
+      queueWaitingLabel(
+        { status: "RESOLVED", lastMessageAt: new Date(NOW - 5 * 60_000) },
+        NOW,
+      ),
+    ).toBe("Updated 5 min ago");
   });
 });
 

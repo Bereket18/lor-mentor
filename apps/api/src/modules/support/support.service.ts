@@ -469,8 +469,12 @@ export class SupportService {
     const [items, total] = await Promise.all([
       this.prisma.supportTicket.findMany({
         where,
-        // Open work first, then the most recently active conversation.
-        orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
+        // The queue is worked top-down: tickets that need an answer first, then
+        // the ones waiting on the student, then finished work, oldest first in
+        // each group. SupportTicketStatus is a Postgres enum declared in that
+        // exact order (OPEN, AWAITING_STUDENT, RESOLVED, CLOSED), so ordering
+        // by status gives that priority without a second query or a CASE.
+        orderBy: [{ status: 'asc' }, { lastMessageAt: 'asc' }, { id: 'asc' }],
         take,
         skip,
         select: {
