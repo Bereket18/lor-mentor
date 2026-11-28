@@ -23,3 +23,29 @@ export function formatDisplayDate(value?: string | Date | null): string {
     return "—";
   }
 }
+
+/**
+ * `31 Jan 2026, 14:05` in Addis Ababa time.
+ *
+ * Used for the hover/tooltip text on a message, where "3 h ago" is useful at a
+ * glance but the exact instant is what someone needs when quoting a
+ * conversation to the college or comparing it with a bank statement.
+ */
+export function formatDisplayDateTime(value?: string | Date | null): string {
+  if (!value) return "—";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  try {
+    return date.toLocaleString("en-GB", {
+      timeZone: DISPLAY_TIME_ZONE,
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  } catch {
+    return "—";
+  }
+}

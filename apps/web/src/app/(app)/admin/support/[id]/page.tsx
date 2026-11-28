@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import api from "@/lib/api";
-import { formatDisplayDate } from "@/lib/dates";
+import { formatDisplayDate, formatDisplayDateTime } from "@/lib/dates";
 import { useConfirm } from "@/components/ui/confirm-dialog-provider";
 import { useSupportPolling } from "@/hooks/use-support-polling";
 import {
@@ -460,7 +460,13 @@ export default function AdminTicketThreadPage() {
                         className="text-[11px] font-semibold"
                         style={{ color: "var(--text-secondary)" }}
                       >
-                        {item.author.fullName} · {relativeTime(item.createdAt)}
+                        {item.author.fullName} ·{" "}
+                        <time
+                          dateTime={item.createdAt}
+                          title={formatDisplayDateTime(item.createdAt)}
+                        >
+                          {relativeTime(item.createdAt)}
+                        </time>
                       </p>
                       <p
                         className="mt-1 whitespace-pre-wrap break-words text-sm"
