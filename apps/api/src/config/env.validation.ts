@@ -359,6 +359,26 @@ export function validateEnv(
     }
   }
 
+  // The help-centre articles start life as a review draft, so the guidance
+  // banner is shown by default. A college that has approved the wording sets
+  // this to "false" to hide it. Strictly validated when present so a typo
+  // cannot silently change the published help page.
+  {
+    const draftBanner = config.SUPPORT_FAQ_DRAFT_BANNER;
+    if (
+      draftBanner !== undefined &&
+      draftBanner !== null &&
+      draftBanner !== ''
+    ) {
+      const normalized = stringValue(draftBanner).trim().toLowerCase();
+      if (normalized !== 'true' && normalized !== 'false') {
+        errors.push(
+          'SUPPORT_FAQ_DRAFT_BANNER must be either "true" or "false"',
+        );
+      }
+    }
+  }
+
   // Private directory for support-ticket attachments. Relative paths resolve
   // against the API working directory and must stay outside any web root.
   const uploadDirProblem = validateSupportUploadDir(config.SUPPORT_UPLOAD_DIR);
@@ -425,12 +445,7 @@ export function validateEnv(
       }
     }
     if (!isProd) {
-      for (const key of [
-        'SMTP_HOST',
-        'SMTP_USER',
-        'SMTP_PASS',
-        'SMTP_FROM',
-      ]) {
+      for (const key of ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM']) {
         if (!stringValue(config[key]).trim()) {
           errors.push(
             `${key} is required when AUTH_EMAIL_LINK_ENABLED is true; the sign-in worker must be able to send mail`,
@@ -447,9 +462,7 @@ export function validateEnv(
     for (const key of ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']) {
       const value = config[key];
       if (typeof value !== 'string' || !value.trim()) {
-        errors.push(
-          `${key} is required when AUTH_GOOGLE_ENABLED is true`,
-        );
+        errors.push(`${key} is required when AUTH_GOOGLE_ENABLED is true`);
       } else if (looksLikePlaceholder(value)) {
         errors.push(
           `${key} must not use a placeholder when AUTH_GOOGLE_ENABLED is true`,

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { SupportController } from './support.controller';
 import { AdminSupportController } from './admin-support.controller';
+import { SupportPublicController } from './support-public.controller';
 import { SupportService } from './support.service';
 import { SupportAttachmentsService } from './support-attachments.service';
 import { SUPPORT_MAIL_QUEUE } from './support-mail.constants';
@@ -31,7 +32,11 @@ import { AuditModule } from '../audit/audit.module';
       },
     }),
   ],
-  controllers: [SupportController, AdminSupportController],
+  controllers: [
+    SupportController,
+    AdminSupportController,
+    SupportPublicController,
+  ],
   providers: [
     SupportService,
     SupportAttachmentsService,
