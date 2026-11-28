@@ -25,8 +25,13 @@ import type { SupportCategory } from "./support-types";
 export const SUPPORT_EXPECTED_REPLY_NOTE =
   "We answer as soon as we can. There is no guaranteed response time, and you do not need to open a second ticket for the same issue.";
 
-/** Shown next to the help centre heading while the content is a draft. */
-export const SUPPORT_FAQ_IS_DRAFT = true;
+/**
+ * The draft-guidance banner is a runtime switch, not a build-time constant:
+ * the API reads `SUPPORT_FAQ_DRAFT_BANNER` (default true) and exposes it on
+ * `GET /support/public/info`, so an operator can hide the notice once the
+ * college has approved the wording without rebuilding the web app. See
+ * `lib/support-public.ts` and `components/support/faq-browser.tsx`.
+ */
 
 export interface FaqArticle {
   id: string;

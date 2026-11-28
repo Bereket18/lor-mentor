@@ -368,6 +368,13 @@ function VerifyEmailContent() {
             Sign in
           </Link>
         </p>
+
+        <p className="text-center text-xs text-muted mt-3">
+          Not receiving the email or can&apos;t sign in?{" "}
+          <Link href="/help" className="text-accent hover:underline font-medium">
+            Read the help centre
+          </Link>
+        </p>
       </motion.div>
     </div>
   );
