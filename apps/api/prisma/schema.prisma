@@ -1072,6 +1072,10 @@ model SupportTicket {
   lastStaffReadAt   DateTime?
   resolvedAt        DateTime?
   closedAt          DateTime?
+  // Set once, the moment a staff member sends their first reply. It is the
+  // honest "we answered this ticket" timestamp for the admin panel and for
+  // reporting; it is never included in a student response.
+  firstStaffReplyAt DateTime?
 
   user          User                  @relation("SupportTicketOwner", fields: [userId], references: [id])
   assignedTo    User?                 @relation("SupportTicketAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)

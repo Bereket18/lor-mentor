@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
-import type { MailService } from '../mail/mail.service';
+import type { SupportMailService } from './support-mail.service';
 import type { AuditService } from '../audit/audit.service';
 import type { ConfigService } from '@nestjs/config';
 import type { RequestUser } from '../../common/types/request-user';
@@ -47,8 +47,7 @@ describe('SupportService', () => {
   const findManyAttachments = jest.fn();
   const createAudit = jest.fn();
   const notifyUsers = jest.fn();
-  const sendSupportTicketCreated = jest.fn();
-  const sendSupportReply = jest.fn();
+  const enqueueSupportMail = jest.fn();
 
   const tx = {
     supportTicket: { create: createTicket, update: updateTicket },
@@ -81,13 +80,12 @@ describe('SupportService', () => {
   } as unknown as PrismaService;
 
   const notifications = { notifyUsers } as unknown as NotificationsService;
-  const mail = {
-    sendSupportTicketCreated,
-    sendSupportReply,
-  } as unknown as MailService;
+  const supportMail = {
+    enqueue: enqueueSupportMail,
+  } as unknown as SupportMailService;
   const audit = { record: createAudit } as unknown as AuditService;
 
-  const service = new SupportService(prisma, notifications, mail);
+  const service = new SupportService(prisma, notifications, supportMail);
   const config = {
     get: () => undefined,
   } as unknown as ConfigService;
@@ -170,8 +168,7 @@ describe('SupportService', () => {
     deleteAttachments.mockResolvedValue({ count: 0 });
     createAudit.mockResolvedValue({ id: 'audit-1' });
     notifyUsers.mockResolvedValue(2);
-    sendSupportTicketCreated.mockResolvedValue(undefined);
-    sendSupportReply.mockResolvedValue(undefined);
+    enqueueSupportMail.mockResolvedValue(undefined);
   });
 
   describe('create', () => {
@@ -208,7 +205,7 @@ describe('SupportService', () => {
       });
     });
 
-    it('notifies every active admin and emails the support mailbox', async () => {
+    it('notifies every active admin and queues the support mailbox email', async () => {
       await service.create(student, {
         subject: 'Payment not showing',
         body: 'I paid yesterday and it still says pending.',
@@ -227,7 +224,8 @@ describe('SupportService', () => {
       );
       expect(lastNotification().meta.href).toBe('/admin/support/ticket-1');
       // The staff email carries the minimum: number, category, subject.
-      expect(sendSupportTicketCreated).toHaveBeenCalledWith({
+      expect(enqueueSupportMail).toHaveBeenCalledWith({
+        kind: 'TICKET_CREATED',
         subject: 'Payment not showing',
         category: 'PAYMENT',
         ticketId: 'ticket-1',
@@ -235,8 +233,8 @@ describe('SupportService', () => {
       });
     });
 
-    it('keeps the ticket even when the support email cannot be sent', async () => {
-      sendSupportTicketCreated.mockRejectedValue(new Error('SMTP down'));
+    it('keeps the ticket even when the support email cannot be queued', async () => {
+      enqueueSupportMail.mockRejectedValue(new Error('Redis down'));
 
       await expect(
         service.create(student, {
@@ -682,6 +680,8 @@ describe('SupportService', () => {
           lastMessageAt: new Date('2026-11-11T09:00:00.000Z'),
           lastStaffReadAt: new Date('2026-11-11T09:00:00.000Z'),
           resolvedAt: null,
+          // First staff reply on this ticket: the timestamp is stamped.
+          firstStaffReplyAt: new Date('2026-11-11T09:00:00.000Z'),
         },
       });
       expect(notifyUsers).toHaveBeenCalledWith(
@@ -692,14 +692,36 @@ describe('SupportService', () => {
         }),
       );
       expect(lastNotification().meta.href).toBe('/support/tickets/ticket-1');
-      expect(sendSupportReply).toHaveBeenCalledWith(
+      expect(enqueueSupportMail).toHaveBeenCalledWith(
         expect.objectContaining({
+          kind: 'REPLY',
           to: 'student@example.com',
           fullName: 'Student One',
           ticketId: 'ticket-1',
           ticketNumber: 'T-000001',
         }),
       );
+    });
+
+    it('does not move firstStaffReplyAt once it has been stamped', async () => {
+      findUniqueTicket.mockResolvedValue({
+        id: 'ticket-1',
+        number: 1,
+        subject: 'Payment not showing',
+        status: 'AWAITING_STUDENT',
+        userId: 'student-1',
+        firstStaffReplyAt: new Date('2026-11-01T08:00:00.000Z'),
+        user: { email: 'student@example.com', fullName: 'Student One' },
+      });
+
+      await service.replyAsStaff(admin, 'ticket-1', {
+        body: 'A second reply.',
+      });
+
+      const calls = updateTicket.mock.calls as Array<
+        [{ data: Record<string, unknown> }]
+      >;
+      expect(calls.at(-1)?.[0].data).not.toHaveProperty('firstStaffReplyAt');
     });
 
     it('refuses to answer a closed ticket until it is reopened', async () => {
@@ -780,7 +802,7 @@ describe('SupportService', () => {
         include: expect.anything(),
       });
       expect(createMessage).not.toHaveBeenCalled();
-      expect(sendSupportReply).not.toHaveBeenCalled();
+      expect(enqueueSupportMail).not.toHaveBeenCalled();
       expect(notifyUsers).not.toHaveBeenCalled();
     });
 
