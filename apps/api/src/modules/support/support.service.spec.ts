@@ -647,6 +647,43 @@ describe('SupportService', () => {
       );
     });
 
+    it('does not include the phone number in the ticket payload, only whether one exists', async () => {
+      findUniqueTicket.mockResolvedValue({
+        ...ticketRow,
+        internalNotes: [],
+        assignedTo: null,
+        payment: null,
+        user: {
+          id: 'student-1',
+          fullName: 'Student One',
+          email: 'student@example.com',
+          role: 'STUDENT',
+          phoneNumber: '+251911223344',
+          createdAt: new Date('2026-01-01T00:00:00.000Z'),
+          isActive: true,
+        },
+      });
+
+      const detail = await service.findOneAdmin('ticket-1');
+
+      expect(detail.hasPhoneNumber).toBe(true);
+      expect(detail.user.phoneNumber).toBeNull();
+    });
+
+    it('reveals the phone number only through the explicit read', async () => {
+      findUniqueTicket.mockResolvedValue({
+        user: { phoneNumber: '+251911223344' },
+      });
+      await expect(service.revealStudentPhone('ticket-1')).resolves.toEqual({
+        phoneNumber: '+251911223344',
+      });
+
+      findUniqueTicket.mockResolvedValue(null);
+      await expect(service.revealStudentPhone('missing')).rejects.toThrow(
+        'Ticket not found',
+      );
+    });
+
     it('marks the ticket as awaiting the student and tells them', async () => {
       findUniqueTicket.mockResolvedValue({
         id: 'ticket-1',

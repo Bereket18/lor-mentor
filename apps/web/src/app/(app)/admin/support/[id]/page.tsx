@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   CreditCard,
+  Eye,
   Loader2,
   Lock,
   Mail,
@@ -60,6 +61,9 @@ export default function AdminTicketThreadPage() {
   const [files, setFiles] = useState<File[]>([]);
   const [cannedId, setCannedId] = useState("none");
   const [note, setNote] = useState("");
+  // The phone number is not in the ticket payload; it appears only after the
+  // audited reveal request succeeds.
+  const [revealedPhone, setRevealedPhone] = useState<string | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
 
@@ -165,6 +169,23 @@ export default function AdminTicketThreadPage() {
     },
     onError: (error: unknown) =>
       toast.error(apiErrorMessage(error, "Could not update the assignment.")),
+  });
+
+  const revealPhone = useMutation({
+    mutationFn: async () =>
+      (
+        await api.get<{ phoneNumber: string | null }>(
+          `/admin/support/tickets/${ticketId}/student-phone`,
+        )
+      ).data.phoneNumber,
+    onSuccess: (phoneNumber) => {
+      setRevealedPhone(phoneNumber);
+      toast.success(
+        "Phone number revealed. The reveal was recorded in the audit log.",
+      );
+    },
+    onError: (error: unknown) =>
+      toast.error(apiErrorMessage(error, "Could not reveal the phone number.")),
   });
 
   async function changeStatus(next: SupportStatus) {
@@ -479,7 +500,20 @@ export default function AdminTicketThreadPage() {
                 </ul>
               )}
 
-              <div>
+              <div
+                className="rounded-xl border p-3"
+                style={{
+                  borderColor: "var(--internal-note-border)",
+                  background: "var(--internal-note-bg)",
+                }}
+              >
+                <p
+                  className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <Lock className="h-3 w-3 flex-shrink-0" aria-hidden="true" />
+                  Internal. The student will not see this.
+                </p>
                 <label htmlFor="internal-note" className="sr-only">
                   New internal note
                 </label>
@@ -493,7 +527,7 @@ export default function AdminTicketThreadPage() {
                   placeholder="Add context for other administrators…"
                   className="w-full resize-y rounded-xl border px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
                   style={{
-                    borderColor: "var(--glass-border)",
+                    borderColor: "var(--internal-note-border)",
                     background: "var(--bg-elevated)",
                     color: "var(--text-primary)",
                   }}
@@ -548,11 +582,49 @@ export default function AdminTicketThreadPage() {
                   {detail.user.email}
                 </dd>
               </div>
-              {detail.user.phoneNumber && (
+              {detail.hasPhoneNumber && (
                 <div>
                   <dt style={{ color: "var(--text-secondary)" }}>Phone</dt>
                   <dd style={{ color: "var(--text-secondary)" }}>
-                    {detail.user.phoneNumber}
+                    {revealedPhone ? (
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <a
+                          href={`tel:${revealedPhone}`}
+                          className="break-all font-medium"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {revealedPhone}
+                        </a>
+                        <span className="text-[10px]">revealed · audited</span>
+                      </span>
+                    ) : (
+                      <span className="flex items-center justify-between gap-2">
+                        <span>
+                          <span className="sr-only">Phone number hidden.</span>
+                          <span aria-hidden="true">••• ••• •••</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => revealPhone.mutate()}
+                          disabled={revealPhone.isPending}
+                          className="inline-flex h-9 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition-colors hover:bg-[var(--teal-dim)] disabled:opacity-50"
+                          style={{
+                            borderColor: "var(--glass-border)",
+                            color: "var(--teal-text)",
+                          }}
+                        >
+                          {revealPhone.isPending ? (
+                            <Loader2
+                              className="h-3 w-3 animate-spin"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Eye className="h-3 w-3" aria-hidden="true" />
+                          )}
+                          Reveal
+                        </button>
+                      </span>
+                    )}
                   </dd>
                 </div>
               )}
@@ -645,9 +717,10 @@ export default function AdminTicketThreadPage() {
                 )}
               </dl>
               <Link
-                href="/admin/payments"
+                href={`/admin/payments?payment=${encodeURIComponent(detail.payment.id)}`}
+                title="Opens the payment queue with this payment highlighted"
                 className="mt-3 inline-flex h-9 items-center text-xs font-semibold"
-                style={{ color: "var(--teal)" }}
+                style={{ color: "var(--teal-text)" }}
               >
                 Open payment queue
               </Link>
@@ -710,6 +783,21 @@ export default function AdminTicketThreadPage() {
             </div>
 
             <dl className="space-y-1 border-t pt-2 text-[11px]" style={{ borderColor: "var(--glass-border)" }}>
+              <div className="flex justify-between gap-2">
+                <dt style={{ color: "var(--text-secondary)" }}>First reply</dt>
+                <dd style={{ color: "var(--text-secondary)" }}>
+                  {detail.firstStaffReplyAt ? (
+                    <time
+                      dateTime={detail.firstStaffReplyAt}
+                      title={formatDisplayDateTime(detail.firstStaffReplyAt)}
+                    >
+                      {relativeTime(detail.firstStaffReplyAt)}
+                    </time>
+                  ) : (
+                    "Not answered yet"
+                  )}
+                </dd>
+              </div>
               <div className="flex justify-between gap-2">
                 <dt style={{ color: "var(--text-secondary)" }}>Resolved</dt>
                 <dd style={{ color: "var(--text-secondary)" }}>

@@ -41,6 +41,11 @@ const CONTROLLERS: Record<string, EntityDefinition> = {
     category: 'Billing',
   },
   Forum: { entityType: 'Forum', noun: 'forum', category: 'Moderation' },
+  AdminSupport: {
+    entityType: 'SupportTicket',
+    noun: 'support ticket',
+    category: 'Support',
+  },
 };
 
 const VERBS: Record<string, string> = {
@@ -111,6 +116,7 @@ const LABEL_OVERRIDES: Record<string, string> = {
   'Forum.resolveReport': 'Resolved forum report',
   'Forum.removePost': 'Deleted forum post',
   'Forum.removeReply': 'Deleted forum reply',
+  'AdminSupport.getStudentPhone': 'Revealed student phone number',
 };
 
 const LEGACY_LABELS: Record<string, string> = {

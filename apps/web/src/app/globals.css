@@ -121,6 +121,10 @@
      Kept distinct from the teal accent so a status is never read as branding. */
   --state-info: #38BDF8;
   --state-info-dim: rgba(56, 189, 248, 0.12);
+  /* Internal staff notes: a warm tint that cannot be mistaken for the
+     student-visible composer, in either theme. */
+  --internal-note-bg: rgba(245, 158, 11, 0.08);
+  --internal-note-border: rgba(245, 158, 11, 0.35);
 
   /* -- Glassmorphism -------------------------------------------- */
   --glass-bg: rgba(15, 23, 42, 0.6);
@@ -167,6 +171,8 @@
   /* 5.9:1 on the tint above; same role as the dark-mode blue. */
   --state-info:     #075985;
   --state-info-dim: rgba(7, 89, 133, 0.10);
+  --internal-note-bg: rgba(180, 83, 9, 0.06);
+  --internal-note-border: rgba(180, 83, 9, 0.30);
   --glass-bg:       rgba(255, 255, 255, 0.75);
   --glass-border:   rgba(0, 0, 0, 0.06);
 }

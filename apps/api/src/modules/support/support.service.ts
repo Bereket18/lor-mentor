@@ -564,7 +564,26 @@ export class SupportService {
       unread: false,
       canReply: ticket.status !== 'CLOSED',
       internalNotes: ticket.internalNotes ?? [],
+      // The phone number is not part of the ticket payload: it is revealed on
+      // demand through an audited read (see revealStudentPhone) so the audit
+      // trail can say who looked at a student's contact details.
+      hasPhoneNumber: Boolean(ticket.user.phoneNumber),
+      user: { ...ticket.user, phoneNumber: null },
     };
+  }
+
+  /**
+   * The student's phone number, on demand. Deliberately absent from
+   * findOneAdmin; the controller marks this read with @AuditAdmin so every
+   * reveal leaves an audit row (who, which ticket, when).
+   */
+  async revealStudentPhone(ticketId: string) {
+    const ticket = await this.prisma.supportTicket.findUnique({
+      where: { id: ticketId },
+      select: { user: { select: { phoneNumber: true } } },
+    });
+    if (!ticket) throw new NotFoundException('Ticket not found');
+    return { phoneNumber: ticket.user.phoneNumber };
   }
 
   async replyAsStaff(

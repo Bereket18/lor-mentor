@@ -17,6 +17,7 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { UserThrottlerGuard } from '../../common/guards/user-throttler.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { AuditAdmin } from '../../common/decorators/audit.decorator';
 import type { RequestUser } from '../../common/types/request-user';
 import { SupportService } from './support.service';
 import { SupportAttachmentsService } from './support-attachments.service';
@@ -61,6 +62,16 @@ export class AdminSupportController {
   findOne(@Param('id') id: string) {
     // Opening a thread is reading it: stamp the staff read marker first.
     return this.support.findOneAdmin(id, { markRead: true });
+  }
+
+  /**
+   * Reveals the student's phone number. The ticket payload only says whether a
+   * number exists; this read is opt-in and recorded in the audit log.
+   */
+  @Get('tickets/:id/student-phone')
+  @AuditAdmin({ read: true })
+  getStudentPhone(@Param('id') id: string) {
+    return this.support.revealStudentPhone(id);
   }
 
   @Post('tickets/:id/messages')
