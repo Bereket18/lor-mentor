@@ -126,16 +126,24 @@ function gradientPng(
 async function settle(page: Page) {
   await page.waitForLoadState("networkidle");
   await page.evaluate(() => document.fonts.ready);
-  // Let thumbnails (authenticated blob fetches) finish painting. `complete`
-  // flips asynchronously once a blob image decodes, so poll for it instead of
-  // sampling once - a single sample races the decode and flakes.
+  // Let thumbnails (authenticated blob fetches) finish painting. Only images
+  // that occupy layout are worth waiting for: a lazy placeholder with a zero
+  // area (the off-canvas or collapsed sidebar logo) is never fetched by the
+  // browser and contributes nothing to the capture, so waiting on it would
+  // hang. Poll rather than sample once, because `complete` flips
+  // asynchronously when a blob image decodes.
   await expect
-    .poll(() =>
-      page
-        .locator("img")
-        .evaluateAll((imgs) =>
-          imgs.every((img) => (img as HTMLImageElement).complete),
+    .poll(
+      () =>
+        page.locator("img").evaluateAll((imgs) =>
+          imgs
+            .filter((img) => {
+              const box = (img as HTMLImageElement).getBoundingClientRect();
+              return box.width > 0 && box.height > 0;
+            })
+            .every((img) => (img as HTMLImageElement).complete),
         ),
+      { timeout: 15_000 },
     )
     .toBe(true);
 }
