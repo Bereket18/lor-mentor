@@ -163,9 +163,24 @@ async function del<T>(path: string): Promise<T> {
   }
 }
 
-export async function getAuthMethods(): Promise<AuthMethods> {
-  const res = await api.get<AuthMethods>("/auth/methods");
-  return res.data;
+/**
+ * `GET /auth/methods` is public, account-independent and rate limited per IP
+ * (60/minute, shared by a whole campus NAT). React mounts the page component
+ * twice in development and the sign-in page asks on every mount, so the answers
+ * for one document must be shared instead of spending the address's budget.
+ * A failure is not cached: the next mount may retry.
+ */
+let authMethodsRequest: Promise<AuthMethods> | null = null;
+
+export function getAuthMethods(): Promise<AuthMethods> {
+  authMethodsRequest ??= api
+    .get<AuthMethods>("/auth/methods")
+    .then((res) => res.data)
+    .catch((error: unknown) => {
+      authMethodsRequest = null;
+      throw error;
+    });
+  return authMethodsRequest;
 }
 
 /**
