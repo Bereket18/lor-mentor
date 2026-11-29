@@ -191,20 +191,23 @@ test.describe("Google sign-in entry points (method enabled)", () => {
     await expect(button).toBeVisible();
 
     let authorizationUrl = "";
-    await page.route("https://accounts.google.com/**", async (route) => {
-      const url = route.request().url();
-      // Record only the authorisation request. The document we fulfil pulls a
-      // favicon from the same host, which would otherwise overwrite this.
-      if (url.includes("/o/oauth2/v2/auth")) authorizationUrl = url;
+    // The API answers the start route with a 302 to Google's consent screen.
+    // Chromium resolves that hop inside the network stack, so a route on
+    // accounts.google.com never fires for it: intercept the API's answer,
+    // record where it points, and send the browser to a local stub instead.
+    // That keeps the test offline and still proves the request we build.
+    await page.route("**/api/v1/auth/google/start**", async (route) => {
+      const response = await route.fetch({ maxRedirects: 0 });
+      authorizationUrl = response.headers()["location"] ?? "";
       await route.fulfill({
-        status: 200,
-        contentType: "text/html",
-        body: "<html><body>intercepted</body></html>",
+        status: 302,
+        headers: { ...response.headers(), location: "/__google_consent_stub" },
+        body: "",
       });
     });
 
     await button.click();
-    await expect(page).toHaveURL(/accounts\.google\.com/, {
+    await expect(page).toHaveURL(/__google_consent_stub/, {
       timeout: 15_000,
     });
     await expect.poll(() => authorizationUrl, { timeout: 15_000 }).not.toBe("");
