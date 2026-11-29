@@ -392,20 +392,28 @@ test.describe("staff queue", () => {
       "1",
     );
 
-    // Each row previews the latest message in one line, and marks a message
-    // the college wrote as coming from "You".
+    // Each row previews the latest message in one line. The awaiting-student
+    // ticket's newest message is a staff reply, so it is marked "You:"; that
+    // ticket is left alone by every other test, so the preview is stable.
+    const anatomyRow = queue
+      .getByRole("listitem")
+      .filter({ hasText: /anatomy model does not load/i });
+    await expect(anatomyRow).toContainText(/You:/);
+    await expect(anatomyRow).toContainText(/clear site data/i);
+
+    // The wrong-receipt row's newest message is the student's own words, and
+    // it has no assignee.
     const receiptRow = queue
       .getByRole("listitem")
       .filter({ hasText: /wrong receipt attached/i });
     await expect(receiptRow).toContainText(/cousin's receipt by mistake/i);
     await expect(receiptRow).toContainText(/unassigned/i);
 
+    // The assignee is shown with an avatar; the seeded admin took the payment
+    // ticket.
     const paymentRow = queue
       .getByRole("listitem")
       .filter({ hasText: /transfer is still marked pending/i });
-    await expect(paymentRow).toContainText(/You:/);
-    await expect(paymentRow).toContainText(/review queue/i);
-    // The assignee is shown with an avatar; the seeded admin took this one.
     await expect(paymentRow).toContainText(/Dawit Tesfaye/);
   });
 
