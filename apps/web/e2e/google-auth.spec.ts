@@ -193,7 +193,10 @@ test.describe("Google sign-in entry points (method enabled)", () => {
 
     let authorizationUrl = "";
     await page.route("https://accounts.google.com/**", async (route) => {
-      authorizationUrl = route.request().url();
+      const url = route.request().url();
+      // Record only the authorisation request. The document we fulfil pulls a
+      // favicon from the same host, which would otherwise overwrite this.
+      if (url.includes("/o/oauth2/v2/auth")) authorizationUrl = url;
       await route.fulfill({
         status: 200,
         contentType: "text/html",
@@ -280,7 +283,8 @@ test.describe("linking Google from the profile", () => {
 
     let authorizationUrl = "";
     await page.route("https://accounts.google.com/**", async (route) => {
-      authorizationUrl = route.request().url();
+      const url = route.request().url();
+      if (url.includes("/o/oauth2/v2/auth")) authorizationUrl = url;
       await route.fulfill({
         status: 200,
         contentType: "text/html",
@@ -298,17 +302,17 @@ test.describe("linking Google from the profile", () => {
 
     const url = new URL(authorizationUrl);
     expect(url.searchParams.get("prompt")).toBe("select_account");
+    expect(url.searchParams.get("response_type")).toBe("code");
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
     const state = url.searchParams.get("state") ?? "";
     expect(state.length).toBeGreaterThanOrEqual(40);
 
-    // The transaction belongs to this browser and to this person.
+    // The transaction belongs to this browser and to this person: the request
+    // carried a synchronizer token and a session cookie, and the API answered
+    // with a URL rather than redirecting on its own.
     const cookies = await context.cookies();
     expect(cookies.some((cookie) => cookie.name === "auth_go_")).toBe(true);
-    expect(
-      await page.evaluate(() =>
-        window.sessionStorage.getItem("lor-google-link-flow"),
-      ),
-    ).toBe("1");
+    expect(cookies.some((cookie) => cookie.name === "access_token")).toBe(true);
   });
 
   test("the sign-in methods card is usable at 320px in both themes", async ({
