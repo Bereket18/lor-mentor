@@ -120,7 +120,7 @@ export default async function PublicHelpPage() {
                   You can also email the college directly at{" "}
                   <a
                     href={`mailto:${supportEmail}`}
-                    className="font-semibold break-all"
+                    className="font-semibold break-words"
                     style={{ color: "var(--teal-text)" }}
                   >
                     {supportEmail}

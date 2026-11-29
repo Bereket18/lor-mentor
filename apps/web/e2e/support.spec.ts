@@ -150,5 +150,182 @@ test.describe("staff support inbox", () => {
 
     await notesTab.click();
     await expect(page.getByText(INTERNAL_NOTE_SNIPPET)).toBeVisible();
+
+    // The composer itself says who can see it, so a note cannot be mistaken
+    // for a reply to the student.
+    await expect(
+      page.getByText(/Internal\. The student will not see this\./i),
+    ).toBeVisible();
+
+    // The student's phone is masked until an audited Reveal.
+    await expect(page.getByText(/Phone number hidden/i)).toBeAttached();
+    await expect(
+      page.getByRole("link", { name: "+251911000111" }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: /^reveal$/i }).click();
+    await expect(
+      page.getByRole("link", { name: "+251911000111" }),
+    ).toBeVisible();
+    await expect(page.getByText(/revealed/i).first()).toBeVisible();
+
+    // The first staff reply is stamped once and shown in the panel.
+    const firstReply = page
+      .getByText("First reply", { exact: true })
+      .locator("..");
+    await expect(firstReply).not.toContainText(/not answered yet/i);
+    await expect(firstReply.locator("time")).toHaveAttribute(
+      "title",
+      /\d{2}:\d{2}/,
+    );
+
+    // "Open payment queue" carries the specific payment, and the payments
+    // list highlights that row instead of dropping the admin at the top.
+    const paymentLink = page.getByRole("link", {
+      name: /open payment queue/i,
+    });
+    await expect(paymentLink).toHaveAttribute(
+      "href",
+      /\/admin\/payments\?payment=/,
+    );
+    const href = await paymentLink.getAttribute("href");
+    const paymentId = new URL(href!, "http://localhost").searchParams.get(
+      "payment",
+    );
+    expect(paymentId).toBeTruthy();
+    await paymentLink.click();
+    await expect(page).toHaveURL(
+      new RegExp(`/admin/payments\\?payment=${paymentId}`),
+    );
+    await expect(page.locator(`#payment-${paymentId}`)).toHaveAttribute(
+      "style",
+      /background/,
+      { timeout: 20_000 },
+    );
+  });
+});
+
+test.describe("new ticket form", () => {
+  test("starts without a topic, offers an earlier-ticket picker and hides it for a payment", async ({
+    page,
+  }) => {
+    await signIn(page, STUDENT_EMAIL, STUDENT_PASSWORD);
+    await page.goto("/support/new", { waitUntil: "networkidle" });
+    await expect(page.locator("#ticket-subject")).toBeVisible({
+      timeout: 45_000,
+    });
+
+    // No preselected topic: the student has to say what the ticket is about,
+    // and the form will not send until they do.
+    const topic = page.getByRole("combobox", { name: "Topic" });
+    await expect(topic).toContainText(/choose a topic/i);
+    await expect(
+      page.getByRole("button", { name: /send ticket/i }),
+    ).toBeDisabled();
+
+    // The old free-text reference box is gone; the student picks one of their
+    // own earlier tickets instead.
+    await expect(page.getByLabel(/reference/i)).toHaveCount(0);
+    const related = page.getByRole("combobox", { name: "Related ticket" });
+    await expect(related).toBeVisible();
+    await related.click();
+    await expect(
+      page.getByRole("option", { name: /T-\d{6}/ }).first(),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // One link, not two: choosing a payment replaces the earlier-ticket picker
+    // rather than asking for both.
+    const payment = page.getByRole("combobox", { name: "Related payment" });
+    await payment.click();
+    await page
+      .getByRole("option")
+      .filter({ hasNotText: /no payment/i })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("combobox", { name: "Related ticket" }),
+    ).toHaveCount(0);
+    await expect(page.getByText(/Linked to /)).toBeVisible();
+  });
+
+  test("the password and card warning appears once", async ({ page }) => {
+    await signIn(page, STUDENT_EMAIL, STUDENT_PASSWORD);
+    await page.goto("/support/new", { waitUntil: "networkidle" });
+    await expect(page.locator("#ticket-subject")).toBeVisible({
+      timeout: 45_000,
+    });
+    await expect(
+      page.getByText(/never include your password or full card number/i),
+    ).toHaveCount(1);
+  });
+});
+
+test.describe("staff queue", () => {
+  test("puts tickets that need an answer first, oldest first, with the wait on every row", async ({
+    page,
+  }) => {
+    await signIn(page, ADMIN_EMAIL, ADMIN_PASSWORD, "admin");
+    await page.goto("/admin/support", { waitUntil: "networkidle" });
+
+    const queue = page.getByRole("region", { name: "Ticket queue" });
+    const rows = queue.getByRole("listitem");
+    await expect(rows.first()).toContainText(
+      /wrong receipt attached to my last payment/i,
+      { timeout: 45_000 },
+    );
+    await expect(rows.nth(1)).toContainText(
+      /transfer is still marked pending/i,
+    );
+
+    // Both are OPEN, so both say how long the student has waited; the older
+    // one comes first. (The exact age is unit-tested; a reply from another
+    // test can move the younger ticket's clock, so only the label is checked.)
+    await expect(rows.first()).toContainText(/waiting \d/i);
+    await expect(rows.nth(1)).toContainText(/waiting /i);
+
+    // The awaiting-student ticket reads from the college's side of the clock.
+    await expect(rows.nth(2)).toContainText(/with student /i);
+  });
+
+  test("filters apply on change and there is no Apply button", async ({
+    page,
+  }) => {
+    await signIn(page, ADMIN_EMAIL, ADMIN_PASSWORD, "admin");
+    await page.goto("/admin/support", { waitUntil: "networkidle" });
+    const queue = page.getByRole("region", { name: "Ticket queue" });
+    await expect(queue.getByRole("listitem").first()).toBeVisible({
+      timeout: 45_000,
+    });
+
+    await expect(page.getByRole("button", { name: /^apply/i })).toHaveCount(0);
+
+    // Typing is the filter: no second click, no submit.
+    await page.locator("#admin-support-search").fill("password reset");
+    const rows = queue.getByRole("listitem");
+    await expect(rows).toHaveCount(1, { timeout: 15_000 });
+    await expect(rows.first()).toContainText(
+      /password reset email never arrives/i,
+    );
+  });
+
+  test("admins have one support entry point and the help icon opens it", async ({
+    page,
+  }) => {
+    await signIn(page, ADMIN_EMAIL, ADMIN_PASSWORD, "admin");
+    await page.goto("/admin", { waitUntil: "networkidle" });
+
+    // Exactly one support entry in the sidebar, and no student help-centre
+    // link competing with it.
+    await expect(page.locator('aside a[href="/admin/support"]')).toHaveCount(1);
+    await expect(page.locator('aside a[href="/support"]')).toHaveCount(0);
+
+    // The top-bar question mark is a direct link to the inbox, not a menu.
+    const topbarHelp = page.locator('header a[aria-label="Support inbox"]');
+    await expect(topbarHelp).toHaveCount(1);
+    await topbarHelp.click();
+    await expect(page).toHaveURL(/\/admin\/support$/, { timeout: 20_000 });
+    await expect(
+      page.getByRole("main").getByRole("heading", { name: "Support inbox" }),
+    ).toBeVisible();
   });
 });

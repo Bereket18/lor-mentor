@@ -261,6 +261,9 @@ async function main(): Promise<void> {
         lastMessageAt: ago(3 * HOUR),
         lastStudentReadAt: ago(4 * DAY),
         lastStaffReadAt: ago(3 * HOUR),
+        // The staff reply below is the first one, so the admin panel can show
+        // a real "first reply" time instead of "Not answered yet".
+        firstStaffReplyAt: ago(3 * HOUR),
         messages: {
           create: [
             {
@@ -310,6 +313,7 @@ async function main(): Promise<void> {
         lastMessageAt: ago(1 * DAY),
         lastStudentReadAt: ago(1 * DAY),
         lastStaffReadAt: ago(1 * DAY),
+        firstStaffReplyAt: ago(1 * DAY),
         messages: {
           create: [
             {
@@ -339,6 +343,7 @@ async function main(): Promise<void> {
         lastMessageAt: ago(1 * DAY),
         lastStudentReadAt: ago(1 * DAY),
         lastStaffReadAt: ago(1 * DAY),
+        firstStaffReplyAt: ago(1 * DAY),
         resolvedAt: ago(1 * DAY),
         messages: {
           create: [
@@ -369,6 +374,7 @@ async function main(): Promise<void> {
         lastMessageAt: ago(14 * DAY),
         lastStudentReadAt: ago(14 * DAY),
         lastStaffReadAt: ago(14 * DAY),
+        firstStaffReplyAt: ago(14 * DAY),
         resolvedAt: ago(15 * DAY),
         closedAt: ago(14 * DAY),
         messages: {
