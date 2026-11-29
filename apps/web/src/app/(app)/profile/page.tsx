@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import api from "@/lib/api";
-import { authErrorMessage, GOOGLE_LINK_MARKER, startGoogleLink, unlinkGoogle } from "@/lib/auth-passwordless";
+import { authErrorMessage, GOOGLE_LINK_MARKER, getAuthMethods, startGoogleLink, unlinkGoogle } from "@/lib/auth-passwordless";
 import { formatDisplayDate } from "@/lib/dates";
 import { chapaReceiptUrl } from "@/lib/chapa-receipt";
 import { newPaymentTicketHref, shouldOfferPaymentSupport } from "@/lib/support";
@@ -102,6 +102,10 @@ export default function ProfilePage() {
   const [linkingGoogle, setLinkingGoogle] = useState(false);
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const [unlinkingGoogle, setUnlinkingGoogle] = useState(false);
+  // Whether the API has Google sign-in switched on. The row is shown when it is
+  // on, and also when an identity is already linked so it can be disconnected
+  // after the deployer turns the method off.
+  const [googleEnabled, setGoogleEnabled] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -113,6 +117,11 @@ export default function ProfilePage() {
       })
       .catch(() => active && setProfile(null))
       .finally(() => active && setLoading(false));
+    // A separate, non-blocking read: a failure here only hides the connect
+    // action, it never stops the profile from rendering.
+    getAuthMethods()
+      .then((methods) => active && setGoogleEnabled(methods.googleEnabled))
+      .catch(() => undefined);
     return () => { active = false; };
   }, []);
 
@@ -430,6 +439,7 @@ export default function ProfilePage() {
             </span>
           </div>
 
+          {(googleEnabled || googleLinked) && (
           <div
             className="flex flex-wrap items-center justify-between gap-3 rounded-xl px-3 py-2.5"
             style={{ border: "1px solid var(--border-default)" }}
@@ -503,6 +513,7 @@ export default function ProfilePage() {
               </button>
             )}
           </div>
+        )}
         </div>
 
         {googleLinked && !profile?.passwordLoginEnabled && (
