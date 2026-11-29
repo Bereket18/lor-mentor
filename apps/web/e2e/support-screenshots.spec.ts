@@ -329,6 +329,20 @@ test("admin screens: queue and the thread with internal notes open", async ({
       await shot(page, "admin-queue-filters", width, theme);
       await page.keyboard.press("Escape");
 
+      // The empty state a filtered queue falls back to.
+      const search = page.getByPlaceholder(
+        /subject, ticket number, reference, student name/i,
+      );
+      await search.fill("zzzz-no-such-ticket");
+      await expect(page.getByText(/nothing in this view/i)).toBeVisible();
+      await shot(page, "admin-queue-empty", width, theme);
+      await search.fill("");
+      await expect(
+        page
+          .getByRole("link", { name: /transfer is still marked pending/i })
+          .first(),
+      ).toBeVisible();
+
       // Taller than the default so the student card, payment deep-link and the
       // "First reply" row in Ticket actions are all in frame.
       await page.setViewportSize({
