@@ -336,6 +336,14 @@ test("admin screens: queue and the thread with internal notes open", async ({
         height: width === 390 ? 1000 : 1200,
       });
       await page.goto(threadHref, { waitUntil: "networkidle" });
+      // The reply composer: the canned-reply picker sits in the same row as
+      // Send, so a reviewer can see both together.
+      const sendButton = page.getByRole("button", {
+        name: /send to student/i,
+      });
+      await expect(sendButton).toBeVisible();
+      await shot(page, "admin-thread-reply", width, theme, sendButton);
+
       await page.getByRole("tab", { name: /internal notes/i }).click();
       await expect(page.getByText(/Checked the CBE statement/i)).toBeVisible();
       await shot(page, "admin-thread-notes", width, theme);

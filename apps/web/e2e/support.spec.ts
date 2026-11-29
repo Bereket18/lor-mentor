@@ -160,6 +160,14 @@ test.describe("staff support inbox", () => {
     await page.keyboard.press("ArrowLeft");
     await expect(conversationTab).toHaveAttribute("aria-selected", "true");
 
+    // The reply composer carries the canned-reply picker beside Send.
+    await expect(
+      page.getByRole("combobox", { name: /insert a canned reply/i }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /send to student/i }),
+    ).toBeVisible();
+
     await notesTab.click();
     await expect(page.getByText(INTERNAL_NOTE_SNIPPET)).toBeVisible();
 
