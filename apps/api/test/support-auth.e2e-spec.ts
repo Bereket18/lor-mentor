@@ -19,6 +19,7 @@ import { SupportController } from '../src/modules/support/support.controller';
 import { AdminSupportController } from '../src/modules/support/admin-support.controller';
 import { SupportService } from '../src/modules/support/support.service';
 import { SupportAttachmentsService } from '../src/modules/support/support-attachments.service';
+import { SupportMailService } from '../src/modules/support/support-mail.service';
 import {
   MAX_OPEN_TICKETS,
   MAX_TICKETS_PER_DAY,
@@ -78,6 +79,12 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
     const mail = {
       sendSupportTicketCreated: jest.fn().mockResolvedValue(undefined),
       sendSupportReply: jest.fn().mockResolvedValue(undefined),
+    };
+    // Support notifications go through the BullMQ queue now. The queue itself
+    // is Redis-backed and out of scope here, so the service is stubbed at the
+    // same seam the application injects.
+    const supportMail = {
+      enqueue: jest.fn().mockResolvedValue(undefined),
     };
 
     const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
@@ -158,6 +165,7 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
             },
           },
           { provide: MailService, useValue: mail },
+          { provide: SupportMailService, useValue: supportMail },
           { provide: APP_GUARD, useClass: AppThrottlerGuard },
         ],
       }).compile();
@@ -794,25 +802,27 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
     });
 
     describe('staff notification email', () => {
-      it('contains only the ticket id, number, category and subject', async () => {
-        mail.sendSupportTicketCreated.mockClear();
+      it('queues only the ticket id, number, category and subject', async () => {
+        supportMail.enqueue.mockClear();
 
         await createTicketAs(
           users.b.id,
           'Secret medical detail that must not be emailed.',
         );
 
-        expect(mail.sendSupportTicketCreated).toHaveBeenCalledTimes(1);
-        const calls = mail.sendSupportTicketCreated.mock.calls as Array<
+        expect(supportMail.enqueue).toHaveBeenCalledTimes(1);
+        const calls = supportMail.enqueue.mock.calls as Array<
           [Record<string, unknown>]
         >;
         const payload = calls[0]?.[0] ?? {};
         expect(Object.keys(payload).sort()).toEqual([
           'category',
+          'kind',
           'subject',
           'ticketId',
           'ticketNumber',
         ]);
+        expect(payload.kind).toBe('TICKET_CREATED');
         expect(JSON.stringify(payload)).not.toContain('Secret medical detail');
       });
     });
