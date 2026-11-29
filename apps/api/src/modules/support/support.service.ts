@@ -109,6 +109,20 @@ const PAYMENT_SUMMARY = {
 } satisfies { select: Prisma.PaymentSelect };
 
 /**
+ * The newest message, for the queue's one-line preview. Read from the existing
+ * relation, so the queue gains a preview without a schema change.
+ */
+const LAST_MESSAGE = {
+  take: 1,
+  orderBy: { createdAt: 'desc' } as const,
+  select: {
+    body: true,
+    isStaff: true,
+    author: { select: { fullName: true } },
+  },
+};
+
+/**
  * What a student may see about their own ticket. Written out instead of
  * reusing the Prisma row type so a column added later stays private until it
  * is deliberately added here.
@@ -484,18 +498,63 @@ export class SupportService {
           },
           assignedTo: { select: { id: true, fullName: true } },
           payment: PAYMENT_SUMMARY,
+          // The newest message only: enough for the one-line preview the queue
+          // shows under each subject. No schema change is involved.
+          messages: LAST_MESSAGE,
         },
       }),
       this.prisma.supportTicket.count({ where }),
     ]);
 
-    const mapped = items.map((item) => ({
-      ...this.withNumber(item),
-      unread: this.staffUnread(item),
-    }));
+    const mapped = items.map((item) => {
+      const { messages, ...summary } = item;
+      const latest = messages[0];
+      return {
+        ...this.withNumber(summary),
+        unread: this.staffUnread(item),
+        lastMessagePreview: this.messagePreview(latest),
+        lastMessageIsStaff: latest?.isStaff ?? false,
+        lastMessageAuthor: latest?.author?.fullName ?? null,
+      };
+    });
     const filtered = query.unreadOnly
       ? mapped.filter((item) => item.unread)
       : mapped;
+
+    // Tab counts describe the same filter set as the list, except for status:
+    // the tabs are how one moves between statuses, so each count is "how many
+    // there would be if you picked this tab". `unreadOnly` still applies.
+    const statuslessWhere: Prisma.SupportTicketWhereInput = { ...where };
+    delete statuslessWhere.status;
+    const counts: Record<SupportStatus | 'ALL', number> = {
+      ALL: 0,
+      OPEN: 0,
+      AWAITING_STUDENT: 0,
+      RESOLVED: 0,
+      CLOSED: 0,
+    };
+    if (query.unreadOnly) {
+      const rows = await this.prisma.supportTicket.findMany({
+        where: statuslessWhere,
+        select: { status: true, lastMessageAt: true, lastStaffReadAt: true },
+      });
+      for (const row of rows) {
+        if (!this.staffUnread(row)) continue;
+        counts[row.status as SupportStatus] += 1;
+        counts.ALL += 1;
+      }
+    } else {
+      const grouped = await this.prisma.supportTicket.groupBy({
+        by: ['status'],
+        where: statuslessWhere,
+        _count: { _all: true },
+      });
+      for (const row of grouped) {
+        const count = row._count._all;
+        counts[row.status as SupportStatus] = count;
+        counts.ALL += count;
+      }
+    }
 
     return {
       items: filtered,
@@ -503,6 +562,7 @@ export class SupportService {
       take,
       skip,
       hasMore: skip + items.length < total,
+      counts,
     };
   }
 
@@ -830,6 +890,22 @@ export class SupportService {
   /** Every ticket leaving the API carries its display number. */
   private withNumber<T extends { number: number }>(ticket: T) {
     return { ...ticket, ticketNumber: formatTicketNumber(ticket.number) };
+  }
+
+  /**
+   * A single readable line for the queue. Whitespace is collapsed so a
+   * multi-paragraph reply cannot stretch the row; an attachment-only message
+   * says so rather than showing a blank preview.
+   */
+  private messagePreview(
+    message?:
+      | { body: string; author?: { fullName: string } | null }
+      | null,
+  ): string {
+    if (!message) return 'No messages yet';
+    const body = message.body.replace(/\s+/g, ' ').trim();
+    const text = body.length > 0 ? body : 'Sent an attachment';
+    return text.length > 140 ? `${text.slice(0, 139)}…` : text;
   }
 
   /**

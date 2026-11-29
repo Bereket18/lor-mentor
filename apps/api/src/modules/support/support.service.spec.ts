@@ -36,6 +36,7 @@ describe('SupportService', () => {
   const findUniqueTicket = jest.fn();
   const findManyTickets = jest.fn();
   const countTickets = jest.fn();
+  const groupByTickets = jest.fn();
   const createMessage = jest.fn();
   const findManyUsers = jest.fn();
   const findFirstUser = jest.fn();
@@ -61,6 +62,7 @@ describe('SupportService', () => {
       findUnique: findUniqueTicket,
       findMany: findManyTickets,
       count: countTickets,
+      groupBy: groupByTickets,
       update: updateTicket,
       updateMany: updateManyTickets,
     },
@@ -154,6 +156,7 @@ describe('SupportService', () => {
     findUniqueTicket.mockResolvedValue(null);
     findManyTickets.mockResolvedValue([]);
     countTickets.mockResolvedValue(0);
+    groupByTickets.mockResolvedValue([]);
     createMessage.mockResolvedValue({
       id: 'message-2',
       createdAt: new Date('2026-11-11T09:00:00.000Z'),
@@ -645,6 +648,51 @@ describe('SupportService', () => {
       expect(findManyTickets).toHaveBeenLastCalledWith(
         expect.objectContaining({ take: 25 }),
       );
+    });
+
+    it('returns status-tab counts and a one-line last-message preview', async () => {
+      findManyTickets.mockResolvedValue([
+        {
+          ...ticketRow,
+          _count: { messages: 2 },
+          messages: [
+            {
+              body: 'Thanks,\n   the payment is approved now.',
+              isStaff: true,
+              author: { fullName: 'Admin One' },
+            },
+          ],
+        },
+      ]);
+      countTickets.mockResolvedValue(1);
+      groupByTickets.mockResolvedValue([
+        { status: 'OPEN', _count: { _all: 2 } },
+        { status: 'CLOSED', _count: { _all: 1 } },
+      ]);
+
+      const result = await service.findAllAdmin({}, 'admin-1');
+
+      expect(result.counts).toEqual({
+        ALL: 3,
+        OPEN: 2,
+        AWAITING_STUDENT: 0,
+        RESOLVED: 0,
+        CLOSED: 1,
+      });
+      expect(result.items[0].lastMessagePreview).toBe(
+        'Thanks, the payment is approved now.',
+      );
+      expect(result.items[0].lastMessageIsStaff).toBe(true);
+      expect(result.items[0].lastMessageAuthor).toBe('Admin One');
+      // The relation is an implementation detail, not part of the response.
+      expect(result.items[0]).not.toHaveProperty('messages');
+      // Counts ignore the status filter but keep the other filters.
+      const groupByArgs = (
+        groupByTickets.mock.calls[0] as [
+          { where: Record<string, unknown> },
+        ]
+      )[0];
+      expect(groupByArgs.where).not.toHaveProperty('status');
     });
 
     it('does not include the phone number in the ticket payload, only whether one exists', async () => {

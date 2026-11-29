@@ -113,10 +113,28 @@ export interface AdminTicketSummary {
   resolvedAt: string | null;
   closedAt: string | null;
   unread: boolean;
+  /** Whitespace-collapsed newest message body; "No messages yet" when empty. */
+  lastMessagePreview: string;
+  lastMessageIsStaff: boolean;
+  lastMessageAuthor: string | null;
   _count: { messages: number };
   user: { id: string; fullName: string; email: string; role: string };
   assignedTo: { id: string; fullName: string } | null;
   payment: StudentPaymentSummary | null;
+}
+
+/** Per-status totals for the queue's tabs. */
+export interface AdminQueueCounts {
+  ALL: number;
+  OPEN: number;
+  AWAITING_STUDENT: number;
+  RESOLVED: number;
+  CLOSED: number;
+}
+
+export interface AdminTicketListResult
+  extends PagedResult<AdminTicketSummary> {
+  counts: AdminQueueCounts;
 }
 
 export interface AdminInternalNote {
