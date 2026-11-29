@@ -3,12 +3,14 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Popover } from "radix-ui";
 import {
   ChevronRight,
   Inbox,
   Loader2,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   TimerReset,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -22,16 +24,19 @@ import {
   SUPPORT_CATEGORY_OPTIONS,
 } from "@/lib/support";
 import type {
-  AdminTicketSummary,
-  PagedResult,
+  AdminQueueCounts,
+  AdminTicketListResult,
   SupportCategory,
   SupportStatus,
 } from "@/lib/support-types";
 import { Select } from "@/components/ui/select";
+import { EmptyState } from "@/components/ui/empty-state";
+import { TicketRowsSkeleton } from "@/components/ui/skeleton";
 import { StatusPill, UnreadDot } from "@/components/support/status-pill";
+import { PersonAvatar } from "@/components/support/avatar";
 
-const STATUS_FILTERS: Array<{ value: SupportStatus | "ALL"; label: string }> = [
-  { value: "ALL", label: "All statuses" },
+const STATUS_TABS: Array<{ value: SupportStatus | "ALL"; label: string }> = [
+  { value: "ALL", label: "All" },
   { value: "OPEN", label: "Needs an answer" },
   { value: "AWAITING_STUDENT", label: "Waiting for student" },
   { value: "RESOLVED", label: "Resolved" },
@@ -43,6 +48,14 @@ const ASSIGNED_FILTERS = [
   { value: "me", label: "Assigned to me" },
   { value: "unassigned", label: "Unassigned" },
 ];
+
+const EMPTY_COUNTS: AdminQueueCounts = {
+  ALL: 0,
+  OPEN: 0,
+  AWAITING_STUDENT: 0,
+  RESOLVED: 0,
+  CLOSED: 0,
+};
 
 export default function AdminSupportQueuePage() {
   const queryClient = useQueryClient();
@@ -85,10 +98,15 @@ export default function AdminSupportQueuePage() {
       const query = params.toString();
       return (
         (
-          await api.get<PagedResult<AdminTicketSummary>>(
+          await api.get<AdminTicketListResult>(
             `/admin/support/tickets${query ? `?${query}` : ""}`,
           )
-        ).data ?? { items: [], total: 0, hasMore: false }
+        ).data ?? {
+          items: [],
+          total: 0,
+          hasMore: false,
+          counts: EMPTY_COUNTS,
+        }
       );
     },
     refetchInterval: (query) => polling.intervalFor(query.state.fetchFailureCount),
@@ -117,7 +135,21 @@ export default function AdminSupportQueuePage() {
   });
 
   const tickets = listQuery.data?.items ?? [];
+  const counts = listQuery.data?.counts ?? EMPTY_COUNTS;
   const total = listQuery.data?.total ?? tickets.length;
+  const activeFilterCount =
+    (category !== "ALL" ? 1 : 0) +
+    (assignedTo !== "ALL" ? 1 : 0) +
+    (unreadOnly ? 1 : 0);
+  const filtersActive = activeFilterCount > 0 || search.length > 0;
+
+  function clearFilters() {
+    setCategory("ALL");
+    setAssignedTo("ALL");
+    setUnreadOnly(false);
+    setSearchDraft("");
+    setSearch("");
+  }
 
   async function runBulkClose() {
     const ok = await confirm({
@@ -179,83 +211,52 @@ export default function AdminSupportQueuePage() {
         </div>
       </header>
 
-      <section
-        className="rounded-2xl border p-3 sm:p-4"
-        style={{
-          borderColor: "var(--glass-border)",
-          background: "var(--bg-glass)",
-        }}
-        aria-label="Ticket filters"
-      >
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <span
-              className="mb-1 block text-xs font-medium"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              Status
-            </span>
-            <Select
-              value={status}
-              onValueChange={(value) =>
-                setStatus(value as SupportStatus | "ALL")
-              }
-              options={STATUS_FILTERS}
-              ariaLabel="Filter by status"
-            />
-          </div>
-          <div>
-            <span
-              className="mb-1 block text-xs font-medium"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              Category
-            </span>
-            <Select
-              value={category}
-              onValueChange={(value) =>
-                setCategory(value as SupportCategory | "ALL")
-              }
-              options={[
-                { value: "ALL", label: "All categories" },
-                ...SUPPORT_CATEGORY_OPTIONS,
-              ]}
-              ariaLabel="Filter by category"
-            />
-          </div>
-          <div>
-            <span
-              className="mb-1 block text-xs font-medium"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              Assignment
-            </span>
-            <Select
-              value={assignedTo}
-              onValueChange={setAssignedTo}
-              options={ASSIGNED_FILTERS}
-              ariaLabel="Filter by assignment"
-            />
-          </div>
-          <div className="flex items-end gap-2">
-            <button
-              type="button"
-              aria-pressed={unreadOnly}
-              onClick={() => setUnreadOnly((value) => !value)}
-              className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors"
-              style={{
-                borderColor: unreadOnly ? "var(--teal)" : "var(--glass-border)",
-                background: unreadOnly ? "var(--teal-dim)" : "transparent",
-                color: unreadOnly ? "var(--teal)" : "var(--text-secondary)",
-              }}
-            >
-              <Inbox className="h-4 w-4" aria-hidden="true" />
-              Unread only
-            </button>
-          </div>
+      <div className="space-y-3">
+        {/* Status is the primary way through the queue, so it is a row of
+            pill tabs with live totals rather than another dropdown to open.
+            They are toggle buttons, not an ARIA tablist: every status renders
+            into the same list, so a real tablist would point at no distinct
+            panel. */}
+        <div
+          role="group"
+          aria-label="Filter by status"
+          className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1"
+        >
+          {STATUS_TABS.map((tab) => {
+            const active = status === tab.value;
+            return (
+              <button
+                key={tab.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setStatus(tab.value)}
+                className="inline-flex h-10 flex-shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--teal)]"
+                style={{
+                  borderColor: active
+                    ? "var(--teal)"
+                    : "var(--glass-border)",
+                  background: active ? "var(--teal-dim)" : "transparent",
+                  color: active ? "var(--teal-text)" : "var(--text-secondary)",
+                }}
+              >
+                {tab.label}
+                <span
+                  className="rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums"
+                  style={{
+                    background: active
+                      ? "var(--teal)"
+                      : "var(--bg-elevated)",
+                    color: active ? "#04110f" : "var(--text-secondary)",
+                  }}
+                >
+                  {counts[tab.value]}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <label htmlFor="admin-support-search" className="sr-only">
             Search tickets
           </label>
@@ -279,19 +280,138 @@ export default function AdminSupportQueuePage() {
               }}
             />
           </div>
+
+          <Popover.Root>
+            <Popover.Trigger asChild>
+              <button
+                type="button"
+                className="inline-flex h-11 items-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors hover:bg-[var(--teal-dim)]"
+                style={{
+                  borderColor:
+                    activeFilterCount > 0
+                      ? "var(--teal)"
+                      : "var(--glass-border)",
+                  color:
+                    activeFilterCount > 0
+                      ? "var(--teal-text)"
+                      : "var(--text-secondary)",
+                }}
+              >
+                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                Filters
+                {activeFilterCount > 0 && (
+                  <span
+                    className="rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums"
+                    style={{ background: "var(--teal)", color: "#04110f" }}
+                  >
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content
+                align="end"
+                sideOffset={6}
+                className="z-[80] w-72 rounded-xl border p-3 shadow-2xl"
+                style={{
+                  background: "var(--bg-elevated)",
+                  borderColor: "var(--glass-border)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <p className="text-sm font-semibold text-primary">Filters</p>
+                <p
+                  className="mt-0.5 text-[11px]"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Changes apply immediately.
+                </p>
+
+                <div className="mt-3 space-y-3">
+                  <div>
+                    <span
+                      className="mb-1 block text-xs font-medium"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      Category
+                    </span>
+                    <Select
+                      value={category}
+                      onValueChange={(value) =>
+                        setCategory(value as SupportCategory | "ALL")
+                      }
+                      options={[
+                        { value: "ALL", label: "All categories" },
+                        ...SUPPORT_CATEGORY_OPTIONS,
+                      ]}
+                      ariaLabel="Filter by category"
+                    />
+                  </div>
+                  <div>
+                    <span
+                      className="mb-1 block text-xs font-medium"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      Assignment
+                    </span>
+                    <Select
+                      value={assignedTo}
+                      onValueChange={setAssignedTo}
+                      options={ASSIGNED_FILTERS}
+                      ariaLabel="Filter by assignment"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    aria-pressed={unreadOnly}
+                    onClick={() => setUnreadOnly((value) => !value)}
+                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors"
+                    style={{
+                      borderColor: unreadOnly
+                        ? "var(--teal)"
+                        : "var(--glass-border)",
+                      background: unreadOnly
+                        ? "var(--teal-dim)"
+                        : "transparent",
+                      color: unreadOnly
+                        ? "var(--teal-text)"
+                        : "var(--text-secondary)",
+                    }}
+                  >
+                    <Inbox className="h-4 w-4" aria-hidden="true" />
+                    Unread only
+                  </button>
+                </div>
+
+                <div className="mt-3 flex items-center justify-between gap-2 border-t pt-3" style={{ borderColor: "var(--glass-border)" }}>
+                  <span
+                    className="text-[11px]"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {activeFilterCount === 0
+                      ? "No filters applied"
+                      : `${activeFilterCount} applied`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    disabled={!filtersActive}
+                    className="text-xs font-semibold disabled:opacity-50"
+                    style={{ color: "var(--teal-text)" }}
+                  >
+                    Clear all
+                  </button>
+                </div>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
         </div>
-      </section>
+      </div>
 
       <section aria-label="Ticket queue" aria-busy={listQuery.isFetching}>
         {listQuery.isPending ? (
-          <div className="flex items-center justify-center rounded-2xl border p-10">
-            <Loader2
-              className="h-5 w-5 animate-spin"
-              style={{ color: "var(--text-secondary)" }}
-              aria-hidden="true"
-            />
-            <span className="sr-only">Loading queue</span>
-          </div>
+          <TicketRowsSkeleton label="Loading queue" rows={5} />
         ) : listQuery.isError ? (
           <div
             className="rounded-2xl border p-5 text-sm text-secondary"
@@ -308,25 +428,30 @@ export default function AdminSupportQueuePage() {
             </button>
           </div>
         ) : tickets.length === 0 ? (
-          <div
-            className="rounded-2xl border p-8 text-center"
-            style={{
-              borderColor: "var(--glass-border)",
-              background: "var(--bg-glass)",
-            }}
-          >
-            <Inbox
-              className="mx-auto h-7 w-7"
-              style={{ color: "var(--text-secondary)" }}
-              aria-hidden="true"
-            />
-            <p className="mt-2 text-sm font-medium text-primary">
-              Nothing in this view
-            </p>
-            <p className="mt-1 text-sm text-secondary">
-              Change the filters, or wait for a student to write in.
-            </p>
-          </div>
+          <EmptyState
+            icon={Inbox}
+            title="Nothing in this view"
+            description={
+              filtersActive
+                ? "No ticket matches these filters. Clear them to see the whole queue."
+                : "The queue is clear. New tickets appear here as soon as a student writes in."
+            }
+            action={
+              filtersActive ? (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="inline-flex h-11 items-center gap-2 rounded-xl border px-4 text-sm font-semibold transition-colors hover:bg-[var(--teal-dim)]"
+                  style={{
+                    borderColor: "var(--glass-border)",
+                    color: "var(--teal-text)",
+                  }}
+                >
+                  Clear filters
+                </button>
+              ) : undefined
+            }
+          />
         ) : (
           <ul className="space-y-2">
             {tickets.map((ticket) => (
@@ -375,20 +500,47 @@ export default function AdminSupportQueuePage() {
                     <span className="mt-1 block truncate text-sm font-semibold text-primary">
                       {ticket.subject}
                     </span>
+                    {/* One line of the latest message: enough to triage
+                        without opening the thread, never tall enough to move
+                        the row. */}
                     <span
-                      className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]"
+                      className="mt-0.5 block truncate text-[13px]"
                       style={{ color: "var(--text-secondary)" }}
                     >
-                      <span className="truncate">
-                        {ticket.user.fullName} · {ticket.user.email}
+                      {ticket.lastMessageIsStaff && (
+                        <span className="font-medium">You: </span>
+                      )}
+                      {ticket.lastMessagePreview}
+                    </span>
+                    <span
+                      className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <span className="min-w-0 truncate">
+                        {ticket.user.fullName}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>{queueWaitingLabel(ticket)}</span>
                       <span aria-hidden="true">·</span>
-                      <span>
-                        {ticket.assignedTo
-                          ? `Assigned to ${ticket.assignedTo.fullName}`
-                          : "Unassigned"}
+                      <span className="inline-flex items-center gap-1.5">
+                        {ticket.assignedTo ? (
+                          <>
+                            <PersonAvatar
+                              name={ticket.assignedTo.fullName}
+                              size={18}
+                            />
+                            {ticket.assignedTo.fullName}
+                          </>
+                        ) : (
+                          <>
+                            <span
+                              aria-hidden="true"
+                              className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-full border border-dashed"
+                              style={{ borderColor: "var(--glass-border)" }}
+                            />
+                            Unassigned
+                          </>
+                        )}
                       </span>
                     </span>
                   </span>
