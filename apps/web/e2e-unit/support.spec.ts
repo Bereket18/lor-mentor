@@ -2,9 +2,11 @@ import { expect, test } from "@playwright/test";
 import {
   apiErrorMessage,
   categoryLabel,
+  elapsedLabel,
   newPaymentTicketHref,
   newTicketHref,
   PAYMENT_SUPPORT_PENDING_HOURS,
+  queueWaitingLabel,
   relativeTime,
   shouldOfferPaymentSupport,
   SUPPORT_ADMIN_STATUS_META,
@@ -68,6 +70,74 @@ test.describe("labels", () => {
     expect(SUPPORT_ADMIN_STATUS_META.AWAITING_STUDENT.label).toBe(
       "Waiting for student",
     );
+  });
+});
+
+test.describe("queue waiting time", () => {
+  test("elapsed time reads as a duration, not a timestamp", () => {
+    expect(elapsedLabel(new Date(NOW - 30_000), NOW)).toBe("under a minute");
+    expect(elapsedLabel(new Date(NOW - 5 * 60_000), NOW)).toBe("5 min");
+    expect(elapsedLabel(new Date(NOW - 3 * 3_600_000), NOW)).toBe("3 h");
+    expect(elapsedLabel(new Date(NOW - 2 * 86_400_000), NOW)).toBe("2 d");
+    expect(elapsedLabel(new Date(NOW - 30 * 86_400_000), NOW)).toBe(
+      "over a week",
+    );
+    expect(elapsedLabel(null, NOW)).toBe("under a minute");
+  });
+
+  test("an unanswered ticket shows how long the student has waited", () => {
+    expect(
+      queueWaitingLabel(
+        { status: "OPEN", lastMessageAt: new Date(NOW - 90 * 60_000) },
+        NOW,
+      ),
+    ).toBe("Waiting 1 h");
+  });
+
+  test("a reply awaiting the student says so, and finished tickets show activity", () => {
+    expect(
+      queueWaitingLabel(
+        { status: "AWAITING_STUDENT", lastMessageAt: new Date(NOW - 2 * 86_400_000) },
+        NOW,
+      ),
+    ).toBe("With student 2 d");
+    expect(
+      queueWaitingLabel(
+        { status: "RESOLVED", lastMessageAt: new Date(NOW - 5 * 60_000) },
+        NOW,
+      ),
+    ).toBe("Updated 5 min ago");
+  });
+});
+
+test.describe("status colours", () => {
+  test("each status maps to its required colour role", () => {
+    // Open amber, waiting-on-student blue, resolved green, closed gray.
+    expect(SUPPORT_STATUS_META.OPEN.color).toContain("state-warning");
+    expect(SUPPORT_STATUS_META.AWAITING_STUDENT.color).toContain("state-info");
+    expect(SUPPORT_STATUS_META.RESOLVED.color).toContain("state-success");
+    expect(SUPPORT_STATUS_META.CLOSED.color).toContain("text-secondary");
+  });
+
+  test("the waiting-on-student blue is not the teal accent", () => {
+    // A status colour must read as status, never as branding.
+    expect(SUPPORT_STATUS_META.AWAITING_STUDENT.color).not.toContain("teal");
+  });
+
+  test("the admin view uses the same colour as the student view", () => {
+    for (const status of [
+      "OPEN",
+      "AWAITING_STUDENT",
+      "RESOLVED",
+      "CLOSED",
+    ] as const) {
+      expect(SUPPORT_ADMIN_STATUS_META[status].color).toBe(
+        SUPPORT_STATUS_META[status].color,
+      );
+      expect(SUPPORT_ADMIN_STATUS_META[status].background).toBe(
+        SUPPORT_STATUS_META[status].background,
+      );
+    }
   });
 });
 

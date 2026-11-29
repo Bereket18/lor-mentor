@@ -211,13 +211,9 @@ for (const theme of THEMES) {
       // Filled values and placeholders are measured as typed text.
       await page.locator("#ticket-subject").fill("Contrast check subject");
       await page.locator("#ticket-body").fill("Contrast check body text here.");
-      await page.locator("#ticket-reference").fill("T-000123");
 
       expectAa(
-        await measureContrast(
-          page,
-          "#ticket-subject, #ticket-body, #ticket-reference",
-        ),
+        await measureContrast(page, "#ticket-subject, #ticket-body"),
         `form field text (${theme})`,
       );
       expectAa(

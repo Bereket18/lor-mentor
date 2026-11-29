@@ -25,8 +25,9 @@ import {
  * name a disposable database (the same rule the fixture seeder uses). It does
  * not read any .env file; the URL is only checked by name, never connected to.
  *
- * Output: C:\Users\<you>\Desktop\lor-screens\support-v2\ (override with
- * SUPPORT_SCREENSHOT_DIR).
+ * Output: C:\Users\<you>\Desktop\lor-screens\support-polish\ (override with
+ * SUPPORT_SCREENSHOT_DIR). Each surface is captured at 390 and 1280 px, in
+ * both themes, so the review can compare light/dark and phone/desktop.
  */
 test.skip(
   process.env.E2E_SCREENSHOTS !== "1",
@@ -35,7 +36,7 @@ test.skip(
 
 const OUT_DIR =
   process.env.SUPPORT_SCREENSHOT_DIR ??
-  path.join(homedir(), "Desktop", "lor-screens", "support-v2");
+  path.join(homedir(), "Desktop", "lor-screens", "support-polish");
 
 const WIDTHS = [390, 1280] as const;
 const THEMES: Theme[] = ["light", "dark"];
@@ -146,6 +147,25 @@ async function shot(
 }
 
 /**
+ * The one support surface a locked-out student can reach. No sign-in, so this
+ * runs before the role tests and does not touch the login throttle.
+ */
+test("public help centre, signed out", async ({ page }) => {
+  for (const width of WIDTHS) {
+    for (const theme of THEMES) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await setTheme(page, theme);
+
+      await page.goto("/help", { waitUntil: "networkidle" });
+      await expect(
+        page.getByRole("heading", { name: "Help and support" }),
+      ).toBeVisible({ timeout: 45_000 });
+      await shot(page, "public-help", width, theme);
+    }
+  }
+});
+
+/**
  * One sign-in per role, then every width and theme. The API allows five
  * sign-ins a minute, so a test per screenshot would trip the throttle.
  */
@@ -188,13 +208,10 @@ test("student screens: help centre, new ticket, thread", async ({ page }) => {
       await expect(
         page.getByRole("button", { name: "Remove transfer-confirmation.png" }),
       ).toBeVisible();
-      await shot(
-        page,
-        "new-ticket",
-        width,
-        theme,
-        page.getByRole("button", { name: "Remove bank-receipt.png" }),
-      );
+      // Frame the top of the form: topic (required), related payment and the
+      // related-ticket picker are the changes under review.
+      await page.setViewportSize({ width, height: 1100 });
+      await shot(page, "new-ticket", width, theme, page.locator("#ticket-subject"));
 
       await page.setViewportSize({
         width,
@@ -233,10 +250,24 @@ test("admin screens: queue and the thread with internal notes open", async ({
       ).toBeVisible();
       await shot(page, "admin-queue", width, theme);
 
+      // Taller than the default so the student card, payment deep-link and the
+      // "First reply" row in Ticket actions are all in frame.
+      await page.setViewportSize({
+        width,
+        height: width === 390 ? 1000 : 1200,
+      });
       await page.goto(threadHref, { waitUntil: "networkidle" });
       await page.getByRole("tab", { name: /internal notes/i }).click();
       await expect(page.getByText(/Checked the CBE statement/i)).toBeVisible();
       await shot(page, "admin-thread-notes", width, theme);
+
+      // The contact-details reveal, for the privacy review: masked first,
+      // then the audited reveal.
+      await page.getByRole("button", { name: /^reveal$/i }).click();
+      await expect(
+        page.getByRole("link", { name: "+251911000111" }),
+      ).toBeVisible();
+      await shot(page, "admin-thread-phone-revealed", width, theme);
     }
   }
 });

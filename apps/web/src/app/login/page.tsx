@@ -845,6 +845,17 @@ export default function LoginPage() {
             </p>
           )}
 
+          <p className="text-center text-xs mt-3 text-muted">
+            Can&apos;t sign in?{" "}
+            <Link
+              href="/help"
+              className="font-semibold transition-colors hover:opacity-80"
+              style={{ color: "#2DD4BF" }}
+            >
+              Read the help centre
+            </Link>
+          </p>
+
           {/* Address footer */}
           <div
             className="mt-7 pt-6"

@@ -1,8 +1,8 @@
 "use client";
 
 import { useId, type ReactNode, type RefObject } from "react";
-import { Loader2, Lock, Send } from "lucide-react";
-import { formatDisplayDate } from "@/lib/dates";
+import { Loader2, Lock, Send, ShieldCheck } from "lucide-react";
+import { formatDisplayDateTime } from "@/lib/dates";
 import { relativeTime } from "@/lib/support";
 import type { SupportMessageView } from "@/lib/support-types";
 import { cn } from "@/lib/utils";
@@ -36,13 +36,13 @@ function MessageBubble({
               className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
               style={{ background: "var(--teal-dim)", color: "var(--teal-text)" }}
             >
-              <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+              <ShieldCheck className="h-2.5 w-2.5" aria-hidden="true" />
               Staff
             </span>
           )}
           <time
             dateTime={message.createdAt}
-            title={formatDisplayDate(message.createdAt)}
+            title={formatDisplayDateTime(message.createdAt)}
             className="text-[11px]"
             style={{ color: "var(--text-secondary)" }}
           >

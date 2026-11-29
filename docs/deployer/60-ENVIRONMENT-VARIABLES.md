@@ -191,10 +191,17 @@ at boot: they only deliver to the account owner. See [docs/deployer/50-INTEGRATI
 
 | Name | Purpose | Req | Exp | Where the value comes from | Staging vs production |
 |---|---|---|---|---|---|
-| `SUPPORT_EMAIL` | Inbox for new-ticket notifications; blank falls back to `SMTP_FROM` | O | S | The college's support mailbox | Same |
+| `SUPPORT_EMAIL` | Inbox for new-ticket notifications; blank falls back to `SMTP_FROM`. Also shown in the "email us directly" line on the public `/help` page | O | S | The college's support mailbox | Same |
+| `SUPPORT_FAQ_DRAFT_BANNER` | `true`/`false`; shows the "these articles are still a draft" notice on the help pages. Default `true` when unset | O | S | `false` once the college has approved the wording | Same |
 | `SUPPORT_UPLOAD_DIR` | Private directory for ticket attachment images | O (`uploads/support`) | S | Compose sets `/app/apps/api/uploads/support` (the `support_uploads` volume) | Same |
 
-`SUPPORT_EMAIL` is validated as an email address when set. `SUPPORT_UPLOAD_DIR`
+`SUPPORT_EMAIL` is validated as an email address when set. It is exposed, with
+`SUPPORT_FAQ_DRAFT_BANNER`, on the public `GET /support/public/info` endpoint so
+the signed-out `/help` page can show the college mailbox and the draft notice
+without a rebuild; when `SUPPORT_EMAIL` is blank the public page shows a
+"no address published yet, open a ticket" fallback instead of the (internal)
+`SMTP_FROM` fallback. `SUPPORT_FAQ_DRAFT_BANNER` must be exactly `true` or
+`false` when set, and is refused at boot otherwise. `SUPPORT_UPLOAD_DIR`
 is refused at boot if it contains `..` or points inside a `public` directory:
 attachments are private and are only served through the authorised API route.
 Back the directory up with the `uploads` volumes (§4.5 of

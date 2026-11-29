@@ -157,14 +157,38 @@ export default function StudentTicketThreadPage() {
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             My tickets
           </Link>
-          <Link
-            href="/support/new"
-            className="inline-flex h-9 items-center gap-1.5 text-xs font-semibold"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
-            New ticket
-          </Link>
+          <div className="flex flex-wrap items-center gap-1">
+            {/* The resolve action belongs with the ticket's own header, not
+                after the conversation, so it stays discoverable on a long
+                thread. */}
+            {!readOnly && !isResolved && !isClosed && (
+              <button
+                type="button"
+                onClick={() => resolveTicket.mutate()}
+                disabled={resolveTicket.isPending}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors hover:bg-[var(--teal-dim)] disabled:opacity-50"
+                style={{
+                  borderColor: "var(--glass-border)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                {resolveTicket.isPending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                Mark as resolved
+              </button>
+            )}
+            <Link
+              href="/support/new"
+              className="inline-flex h-9 items-center gap-1.5 text-xs font-semibold"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
+              New ticket
+            </Link>
+          </div>
         </div>
 
         <div>
@@ -274,28 +298,6 @@ export default function StudentTicketThreadPage() {
           <TicketThread messages={detail.messages} perspective="student" />
         )}
       </section>
-
-      {!readOnly && !isResolved && (
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={() => resolveTicket.mutate()}
-            disabled={resolveTicket.isPending}
-            className="inline-flex h-11 items-center gap-2 rounded-xl border px-4 text-sm font-semibold transition-colors disabled:opacity-50"
-            style={{
-              borderColor: "var(--glass-border)",
-              color: "var(--text-secondary)",
-            }}
-          >
-            {resolveTicket.isPending ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-            )}
-            Mark as resolved
-          </button>
-        </div>
-      )}
 
       <section
         className="rounded-2xl border p-4"

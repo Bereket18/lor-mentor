@@ -79,6 +79,13 @@ const nextConfig: NextConfig = {
       { source: "/login", headers: hardened },
       { source: "/auth/email/confirm", headers: hardened },
       { source: "/complete-profile", headers: hardened },
+      // The public help page carries support guidance, not marketing copy, and
+      // must stay out of search results. It has no secret and nothing to cache
+      // per user, so only the robots header is added here.
+      {
+        source: "/help",
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
     ];
   },
 };

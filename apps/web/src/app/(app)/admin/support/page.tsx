@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -18,7 +18,7 @@ import { useSupportPolling } from "@/hooks/use-support-polling";
 import {
   apiErrorMessage,
   categoryLabel,
-  relativeTime,
+  queueWaitingLabel,
   SUPPORT_CATEGORY_OPTIONS,
 } from "@/lib/support";
 import type {
@@ -55,6 +55,14 @@ export default function AdminSupportQueuePage() {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [searchDraft, setSearchDraft] = useState("");
   const [search, setSearch] = useState("");
+
+  // Filters apply as they change; typing in the search box is the only field
+  // that could fire a request per keystroke, so it is debounced briefly. There
+  // is no Apply button to forget to press.
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(searchDraft.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [searchDraft]);
 
   const listQuery = useQuery({
     queryKey: [
@@ -120,11 +128,6 @@ export default function AdminSupportQueuePage() {
       destructive: true,
     });
     if (ok) bulkClose.mutate(7);
-  }
-
-  function applySearch(event: FormEvent) {
-    event.preventDefault();
-    setSearch(searchDraft.trim());
   }
 
   return (
@@ -252,7 +255,7 @@ export default function AdminSupportQueuePage() {
           </div>
         </div>
 
-        <form onSubmit={applySearch} className="mt-3 flex flex-wrap gap-2">
+        <div className="mt-3 flex flex-wrap gap-2">
           <label htmlFor="admin-support-search" className="sr-only">
             Search tickets
           </label>
@@ -276,14 +279,7 @@ export default function AdminSupportQueuePage() {
               }}
             />
           </div>
-          <button
-            type="submit"
-            className="inline-flex h-11 items-center rounded-lg px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-            style={{ background: "var(--teal)" }}
-          >
-            Apply
-          </button>
-        </form>
+        </div>
       </section>
 
       <section aria-label="Ticket queue" aria-busy={listQuery.isFetching}>
@@ -387,7 +383,7 @@ export default function AdminSupportQueuePage() {
                         {ticket.user.fullName} · {ticket.user.email}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>Updated {relativeTime(ticket.lastMessageAt)}</span>
+                      <span>{queueWaitingLabel(ticket)}</span>
                       <span aria-hidden="true">·</span>
                       <span>
                         {ticket.assignedTo

@@ -10,7 +10,7 @@ import {
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { MailService } from '../mail/mail.service';
+import { SupportMailService } from './support-mail.service';
 import type { RequestUser } from '../../common/types/request-user';
 import { CreateTicketDto, ReplyTicketDto } from './dto/create-ticket.dto';
 import { ListTicketsDto, type SupportStatus } from './dto/list-tickets.dto';
@@ -162,7 +162,7 @@ export class SupportService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
-    private readonly mail: MailService,
+    private readonly supportMail: SupportMailService,
   ) {}
 
   // ── Student ────────────────────────────────────────────────────────
@@ -238,15 +238,19 @@ export class SupportService {
     });
 
     try {
-      await this.mail.sendSupportTicketCreated({
+      await this.supportMail.enqueue({
+        kind: 'TICKET_CREATED',
         subject,
         category: ticket.category,
         ticketId: ticket.id,
         ticketNumber: formatTicketNumber(ticket.number),
       });
     } catch (error) {
+      // An enqueue failure (Redis unavailable) must not lose the ticket the
+      // student just wrote; the ticket is already saved and visible in the
+      // inbox, so this is logged and dropped.
       this.logger.error(
-        `Could not email the support address about ticket ${ticket.id}`,
+        `Could not queue the support-address email for ticket ${ticket.id}`,
         error instanceof Error ? error.stack : String(error),
       );
     }
@@ -465,8 +469,12 @@ export class SupportService {
     const [items, total] = await Promise.all([
       this.prisma.supportTicket.findMany({
         where,
-        // Open work first, then the most recently active conversation.
-        orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
+        // The queue is worked top-down: tickets that need an answer first, then
+        // the ones waiting on the student, then finished work, oldest first in
+        // each group. SupportTicketStatus is a Postgres enum declared in that
+        // exact order (OPEN, AWAITING_STUDENT, RESOLVED, CLOSED), so ordering
+        // by status gives that priority without a second query or a CASE.
+        orderBy: [{ status: 'asc' }, { lastMessageAt: 'asc' }, { id: 'asc' }],
         take,
         skip,
         select: {
@@ -556,7 +564,26 @@ export class SupportService {
       unread: false,
       canReply: ticket.status !== 'CLOSED',
       internalNotes: ticket.internalNotes ?? [],
+      // The phone number is not part of the ticket payload: it is revealed on
+      // demand through an audited read (see revealStudentPhone) so the audit
+      // trail can say who looked at a student's contact details.
+      hasPhoneNumber: Boolean(ticket.user.phoneNumber),
+      user: { ...ticket.user, phoneNumber: null },
     };
+  }
+
+  /**
+   * The student's phone number, on demand. Deliberately absent from
+   * findOneAdmin; the controller marks this read with @AuditAdmin so every
+   * reveal leaves an audit row (who, which ticket, when).
+   */
+  async revealStudentPhone(ticketId: string) {
+    const ticket = await this.prisma.supportTicket.findUnique({
+      where: { id: ticketId },
+      select: { user: { select: { phoneNumber: true } } },
+    });
+    if (!ticket) throw new NotFoundException('Ticket not found');
+    return { phoneNumber: ticket.user.phoneNumber };
   }
 
   async replyAsStaff(
@@ -574,6 +601,7 @@ export class SupportService {
         subject: true,
         status: true,
         userId: true,
+        firstStaffReplyAt: true,
         user: { select: { email: true, fullName: true } },
       },
     });
@@ -602,6 +630,10 @@ export class SupportService {
           lastMessageAt: created.createdAt,
           lastStaffReadAt: created.createdAt,
           resolvedAt: null,
+          // Stamp the first answer only; a later reply must not overwrite it.
+          ...(ticket.firstStaffReplyAt
+            ? {}
+            : { firstStaffReplyAt: created.createdAt }),
         },
       });
       return created;
@@ -948,7 +980,8 @@ export class SupportService {
     }
 
     try {
-      await this.mail.sendSupportReply({
+      await this.supportMail.enqueue({
+        kind: 'REPLY',
         to: input.email,
         fullName: input.fullName,
         subject: input.subject,
@@ -958,7 +991,7 @@ export class SupportService {
       });
     } catch (error) {
       this.logger.error(
-        `Could not email student ${input.userId} about ticket ${input.ticketId}`,
+        `Could not queue the reply email for student ${input.userId} about ticket ${input.ticketId}`,
         error instanceof Error ? error.stack : String(error),
       );
     }

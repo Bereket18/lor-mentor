@@ -3,7 +3,6 @@ import {
   searchFaq,
   SUPPORT_EXPECTED_REPLY_NOTE,
   SUPPORT_FAQ_ARTICLES,
-  SUPPORT_FAQ_IS_DRAFT,
 } from "../src/lib/support-faq";
 
 test.describe("help-centre content", () => {
@@ -13,11 +12,6 @@ test.describe("help-centre content", () => {
     expect(categories).toEqual(
       new Set(["PAYMENT", "ACCOUNT", "COURSE", "TECHNICAL", "OTHER"]),
     );
-  });
-
-  test("is still marked as a draft for the college to review", () => {
-    // Flip this test when the content is approved and the banner is removed.
-    expect(SUPPORT_FAQ_IS_DRAFT).toBe(true);
   });
 
   test("the one reply-time sentence promises no number", () => {

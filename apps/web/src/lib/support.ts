@@ -50,8 +50,9 @@ export const SUPPORT_STATUS_META: Record<
   },
   AWAITING_STUDENT: {
     label: "Waiting for you",
-    color: "var(--teal-text)",
-    background: "var(--teal-dim)",
+    // Blue: the ticket is waiting on the student, not the college.
+    color: "var(--state-info)",
+    background: "var(--state-info-dim)",
   },
   RESOLVED: {
     label: "Resolved",
@@ -70,14 +71,12 @@ export const SUPPORT_STATUS_META: Record<
 export const SUPPORT_ADMIN_STATUS_META: typeof SUPPORT_STATUS_META = {
   ...SUPPORT_STATUS_META,
   AWAITING_STUDENT: {
+    ...SUPPORT_STATUS_META.AWAITING_STUDENT,
     label: "Waiting for student",
-    color: "var(--teal-text)",
-    background: "var(--teal-dim)",
   },
   OPEN: {
+    ...SUPPORT_STATUS_META.OPEN,
     label: "Needs an answer",
-    color: "var(--state-warning)",
-    background: "rgba(245, 158, 11, 0.12)",
   },
 };
 
@@ -106,6 +105,41 @@ export function relativeTime(
   if (days < 7) return `${days} d ago`;
 
   return formatDisplayDate(then);
+}
+
+/**
+ * Elapsed time without the trailing "ago": "Waiting 2 h", not "Waiting 2 h
+ * ago". `now` is injectable so the admin-queue test does not read the clock.
+ */
+export function elapsedLabel(
+  value: string | Date | null | undefined,
+  now: number = Date.now(),
+): string {
+  const relative = relativeTime(value, now);
+  if (relative === "—" || relative === "just now") return "under a minute";
+  if (relative.endsWith(" ago")) return relative.slice(0, -4);
+  // relativeTime falls back to a plain date once something is a week old.
+  return "over a week";
+}
+
+/**
+ * The single line the admin queue shows about a row's clock:
+ *
+ *  - OPEN: how long the student has been waiting for an answer.
+ *  - AWAITING_STUDENT: how long the college has been waiting on them.
+ *  - RESOLVED / CLOSED: when it was last touched (no one is waiting).
+ */
+export function queueWaitingLabel(
+  ticket: { status: SupportStatus; lastMessageAt: string | Date },
+  now: number = Date.now(),
+): string {
+  if (ticket.status === "OPEN") {
+    return `Waiting ${elapsedLabel(ticket.lastMessageAt, now)}`;
+  }
+  if (ticket.status === "AWAITING_STUDENT") {
+    return `With student ${elapsedLabel(ticket.lastMessageAt, now)}`;
+  }
+  return `Updated ${relativeTime(ticket.lastMessageAt, now)}`;
 }
 
 /** The API's validation messages arrive as a string or an array of them. */

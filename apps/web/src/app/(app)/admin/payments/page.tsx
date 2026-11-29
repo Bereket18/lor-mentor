@@ -257,6 +257,10 @@ export default function AdminPaymentsPage() {
   // Guards against a slow response from a previous tab overwriting the list
   // after the admin has already switched tabs.
   const requestSeq = useRef(0);
+  // Deep link from a support ticket (/admin/payments?payment=<id>): highlight
+  // and scroll to that payment once the list has loaded.
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const deepLinkDone = useRef(false);
 
   const loadPayments = useCallback(async (status: PaymentFilter, term: string) => {
     const seq = ++requestSeq.current;
@@ -264,10 +268,10 @@ export default function AdminPaymentsPage() {
     try {
       const res = await api.get("/payments/admin", {
         params: {
-          ...(activeTab === "EXCEPTIONS"
+          ...(status === "EXCEPTIONS"
             ? { exceptions: "true" }
-            : activeTab !== "ALL"
-              ? { status: activeTab }
+            : status !== "ALL"
+              ? { status }
               : {}),
           ...(term.trim() ? { search: term.trim() } : {}),
         },
@@ -291,6 +295,22 @@ export default function AdminPaymentsPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     loadPayments(activeTab, search);
   }, [activeTab, search, loadPayments]);
+
+  useEffect(() => {
+    if (deepLinkDone.current) return;
+    deepLinkDone.current = true;
+    const target = new URLSearchParams(window.location.search).get("payment");
+    if (!target) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot read of the URL after mount
+    setHighlightId(target);
+  }, []);
+
+  useEffect(() => {
+    if (!highlightId || loading) return;
+    document
+      .getElementById(`payment-${highlightId}`)
+      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [highlightId, loading, payments.length]);
 
   async function handleApprove(id: string) {
     setActionId(id);
@@ -495,8 +515,14 @@ export default function AdminPaymentsPage() {
             return (
               <div
                 key={payment.id}
+                id={`payment-${payment.id}`}
                 className={
                   i < payments.length - 1 ? "border-b border-subtle" : ""
+                }
+                style={
+                  highlightId === payment.id
+                    ? { background: "var(--teal-dim)" }
+                    : undefined
                 }
               >
                 <div className="grid grid-cols-2 gap-x-4 gap-y-3 px-4 py-4 items-start md:grid-cols-12 md:gap-4 md:px-5 md:items-center">

@@ -144,12 +144,15 @@ export interface AdminPaymentDetail {
 export interface AdminTicketDetail
   extends Omit<AdminTicketSummary, "_count" | "user"> {
   canReply: boolean;
+  /** Set once, when staff sent the first reply; never sent to the student. */
+  firstStaffReplyAt: string | null;
+  /** The phone number is not in the payload; it is fetched by an audited read. */
+  hasPhoneNumber: boolean;
   user: {
     id: string;
     fullName: string;
     email: string;
     role: string;
-    phoneNumber: string | null;
     createdAt: string;
     isActive: boolean;
   };
