@@ -126,14 +126,18 @@ function gradientPng(
 async function settle(page: Page) {
   await page.waitForLoadState("networkidle");
   await page.evaluate(() => document.fonts.ready);
-  // Let thumbnails (authenticated blob fetches) finish painting.
-  await expect(
-    page
-      .locator("img")
-      .evaluateAll((imgs) =>
-        imgs.every((img) => (img as HTMLImageElement).complete),
-      ),
-  ).resolves.toBe(true);
+  // Let thumbnails (authenticated blob fetches) finish painting. `complete`
+  // flips asynchronously once a blob image decodes, so poll for it instead of
+  // sampling once - a single sample races the decode and flakes.
+  await expect
+    .poll(() =>
+      page
+        .locator("img")
+        .evaluateAll((imgs) =>
+          imgs.every((img) => (img as HTMLImageElement).complete),
+        ),
+    )
+    .toBe(true);
 }
 
 async function shot(
