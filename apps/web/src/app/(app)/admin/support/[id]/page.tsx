@@ -22,7 +22,6 @@ import { useConfirm } from "@/components/ui/confirm-dialog-provider";
 import { useSupportPolling } from "@/hooks/use-support-polling";
 import {
   apiErrorMessage,
-  categoryLabel,
   formatPaymentAmount,
   relativeTime,
   SUPPORT_ADMIN_STATUS_META,
@@ -35,7 +34,9 @@ import type {
 } from "@/lib/support-types";
 import { Select } from "@/components/ui/select";
 import { StatusPill } from "@/components/support/status-pill";
+import { PersonAvatar } from "@/components/support/avatar";
 import { MessageComposer, TicketThread } from "@/components/support/thread";
+import { Skeleton } from "@/components/ui/skeleton";
 
 const STATUS_OPTIONS: Array<{ value: SupportStatus; label: string }> = [
   { value: "OPEN", label: SUPPORT_ADMIN_STATUS_META.OPEN.label },
@@ -228,13 +229,26 @@ export default function AdminTicketThreadPage() {
 
   if (detailQuery.isPending) {
     return (
-      <div className="flex items-center justify-center p-10">
-        <Loader2
-          className="h-5 w-5 animate-spin"
-          style={{ color: "var(--text-secondary)" }}
-          aria-hidden="true"
-        />
-        <span className="sr-only">Loading ticket</span>
+      <div className="mx-auto max-w-6xl space-y-4" aria-busy="true">
+        <Link
+          href="/admin/support"
+          className="inline-flex h-9 items-center gap-1.5 text-xs font-semibold"
+          style={{ color: "var(--teal)" }}
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          Support inbox
+        </Link>
+        <div className="space-y-3" role="status" aria-label="Loading ticket">
+          <Skeleton className="h-8 w-2/3" />
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+            <div className="space-y-3 rounded-2xl border p-4" style={{ borderColor: "var(--glass-border)" }}>
+              <Skeleton className="h-20 w-2/3" />
+              <Skeleton className="ml-auto h-20 w-2/3" />
+              <Skeleton className="h-24 w-full" />
+            </div>
+            <Skeleton className="h-64 w-full rounded-2xl" />
+          </div>
+        </div>
       </div>
     );
   }
@@ -289,7 +303,14 @@ export default function AdminTicketThreadPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4">
-      <header className="space-y-3">
+      <header
+        className="sticky top-0 z-30 -mx-1 rounded-2xl border px-3 py-2.5 backdrop-blur"
+        style={{
+          borderColor: "var(--glass-border)",
+          background: "var(--glass-bg)",
+          boxShadow: "0 8px 24px rgba(0,0,0,0.12)",
+        }}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
             href="/admin/support"
@@ -299,11 +320,6 @@ export default function AdminTicketThreadPage() {
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             Support inbox
           </Link>
-          <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
-            Last student activity {relativeTime(detail.lastMessageAt)}
-          </span>
-        </div>
-        <div>
           <div className="flex flex-wrap items-center gap-2">
             <span
               className="text-[11px] font-semibold uppercase tracking-wide"
@@ -312,19 +328,57 @@ export default function AdminTicketThreadPage() {
               {detail.ticketNumber}
             </span>
             <StatusPill status={detail.status} admin />
-            <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
-              {categoryLabel(detail.category)}
+            <span
+              className="inline-flex items-center gap-1.5 text-[11px]"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {detail.assignedTo ? (
+                <>
+                  <PersonAvatar name={detail.assignedTo.fullName} size={18} />
+                  {detail.assignedTo.fullName}
+                </>
+              ) : (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-full border border-dashed"
+                    style={{ borderColor: "var(--glass-border)" }}
+                  />
+                  Unassigned
+                </>
+              )}
             </span>
-            <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
-              Opened {formatDisplayDate(detail.createdAt)}
-            </span>
+            <button
+              type="button"
+              onClick={() => void changeStatus("RESOLVED")}
+              disabled={
+                detail.status === "RESOLVED" ||
+                detail.status === "CLOSED" ||
+                updateStatus.isPending
+              }
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors hover:bg-[var(--teal-dim)] disabled:opacity-50"
+              style={{
+                borderColor: "var(--glass-border)",
+                color: "var(--teal-text)",
+              }}
+            >
+              {updateStatus.isPending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              Resolve
+            </button>
           </div>
-          <h1 className="mt-1 font-display text-xl font-semibold text-primary sm:text-2xl">
+        </div>
+        <div className="mt-2">
+          <h1 className="font-display text-xl font-semibold text-primary sm:text-2xl">
             {detail.subject}
           </h1>
           <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
             {detail.user.fullName} · {detail.user.email}
-            {detail.reference ? ` · Reference ${detail.reference}` : ""}
+            {detail.reference ? ` · Reference ${detail.reference}` : ""} ·
+            Opened {formatDisplayDate(detail.createdAt)}
           </p>
         </div>
       </header>
@@ -419,15 +473,9 @@ export default function AdminTicketThreadPage() {
                   onFilesChange={setFiles}
                   textareaRef={composerRef}
                   sendLabel="Send to student"
-                  accessory={
+                  footerAccessory={
                     canReply ? (
-                      <div>
-                        <span
-                          className="mb-1 block text-xs font-medium"
-                          style={{ color: "var(--text-secondary)" }}
-                        >
-                          Canned replies
-                        </span>
+                      <div className="w-full sm:w-56">
                         <Select
                           value={cannedId}
                           onValueChange={insertCanned}
@@ -537,8 +585,7 @@ export default function AdminTicketThreadPage() {
                     type="button"
                     onClick={() => addNote.mutate()}
                     disabled={addNote.isPending || note.trim().length === 0}
-                    className="inline-flex h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-                    style={{ background: "var(--teal)" }}
+                    className="btn-primary inline-flex h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold"
                   >
                     {addNote.isPending ? (
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

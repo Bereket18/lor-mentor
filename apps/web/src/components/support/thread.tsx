@@ -7,6 +7,7 @@ import { relativeTime } from "@/lib/support";
 import type { SupportMessageView } from "@/lib/support-types";
 import { cn } from "@/lib/utils";
 import { AttachmentGallery, AttachmentPicker } from "@/components/support/attachments";
+import { PersonAvatar } from "@/components/support/avatar";
 
 function MessageBubble({
   message,
@@ -15,11 +16,24 @@ function MessageBubble({
   message: SupportMessageView;
   mine: boolean;
 }) {
+  const authorName = message.isStaff ? "College support" : message.author.fullName;
   return (
-    <li className={cn("flex", mine ? "justify-end" : "justify-start")}>
+    <li
+      className={cn(
+        "flex items-end gap-2",
+        mine ? "justify-end" : "justify-start",
+      )}
+    >
+      {!mine && (
+        <PersonAvatar
+          name={message.author.fullName || authorName}
+          size={28}
+          className="mb-1"
+        />
+      )}
       <article
         className={cn(
-          "max-w-[85%] rounded-2xl border px-4 py-3 sm:max-w-[75%]",
+          "max-w-[80%] rounded-2xl border px-4 py-3 sm:max-w-[70%]",
           mine ? "rounded-br-md" : "rounded-bl-md",
         )}
         style={{
@@ -29,7 +43,7 @@ function MessageBubble({
       >
         <header className="mb-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <span className="text-xs font-semibold" style={{ color: "var(--text-primary)" }}>
-            {message.isStaff ? "College support" : message.author.fullName}
+            {authorName}
           </span>
           {message.isStaff && (
             <span
@@ -54,6 +68,13 @@ function MessageBubble({
         </p>
         <AttachmentGallery attachments={message.attachments} />
       </article>
+      {mine && (
+        <PersonAvatar
+          name={message.author.fullName || authorName}
+          size={28}
+          className="mb-1"
+        />
+      )}
     </li>
   );
 }
@@ -105,8 +126,8 @@ export interface MessageComposerProps {
   onFilesChange: (files: File[]) => void;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
   sendLabel?: string;
-  /** Rendered above the textarea (canned replies in the admin inbox). */
-  accessory?: ReactNode;
+  /** Rendered in the action row, immediately before the Send button. */
+  footerAccessory?: ReactNode;
 }
 
 /** Shared composer: text, images, Ctrl/Cmd+Enter, and an honest disabled state. */
@@ -117,12 +138,12 @@ export function MessageComposer({
   pending,
   disabled = false,
   disabledReason,
-  placeholder = "Write a message…",
+  placeholder = "Write a message...",
   files,
   onFilesChange,
   textareaRef,
   sendLabel = "Send",
-  accessory,
+  footerAccessory,
 }: MessageComposerProps) {
   const hintedId = useId();
   const textareaId = `support-composer-${hintedId}`;
@@ -148,7 +169,6 @@ export function MessageComposer({
 
   return (
     <div className="space-y-2">
-      {accessory}
       <label htmlFor={textareaId} className="sr-only">
         Message
       </label>
@@ -183,20 +203,22 @@ export function MessageComposer({
         <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
           {value.length}/4000 · Ctrl/⌘ + Enter to send
         </span>
-        <button
-          type="button"
-          onClick={onSend}
-          disabled={!canSend}
-          className="inline-flex h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-          style={{ background: "var(--teal)" }}
-        >
-          {pending ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          ) : (
-            <Send className="h-4 w-4" aria-hidden="true" />
-          )}
-          {pending ? "Sending…" : sendLabel}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {footerAccessory}
+          <button
+            type="button"
+            onClick={onSend}
+            disabled={!canSend}
+            className="btn-primary inline-flex h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold"
+          >
+            {pending ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Send className="h-4 w-4" aria-hidden="true" />
+            )}
+            {pending ? "Sending..." : sendLabel}
+          </button>
+        </div>
       </div>
     </div>
   );
