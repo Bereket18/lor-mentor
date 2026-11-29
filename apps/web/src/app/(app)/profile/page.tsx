@@ -548,6 +548,7 @@ export default function ProfilePage() {
             onChange={(e) => setCurrentPassword(e.target.value)}
             type="password"
             placeholder="Current password"
+            aria-label="Current password"
             className="rounded-lg px-3 py-2 text-sm text-primary outline-none transition-all"
             style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-default)" }}
           />
@@ -556,6 +557,7 @@ export default function ProfilePage() {
             onChange={(e) => setNewPassword(e.target.value)}
             type="password"
             placeholder="New password"
+            aria-label="New password"
             className="rounded-lg px-3 py-2 text-sm text-primary outline-none transition-all"
             style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-default)" }}
           />
@@ -564,6 +566,7 @@ export default function ProfilePage() {
             onChange={(e) => setConfirmPassword(e.target.value)}
             type="password"
             placeholder="Confirm password"
+            aria-label="Confirm new password"
             className="rounded-lg px-3 py-2 text-sm text-primary outline-none transition-all"
             style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-default)" }}
           />
