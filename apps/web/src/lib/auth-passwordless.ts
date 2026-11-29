@@ -47,6 +47,15 @@ export type PasswordlessCompletion =
       redirectTo: string;
       /** Present only when the old unverified password was disabled. */
       recoveredLegacyPassword?: true;
+    }
+  | {
+      /**
+       * A link flow finished. The person was already signed in; an identity was
+       * added to their account and no new session was issued.
+       */
+      next: "linked";
+      redirectTo: string;
+      provider: "GOOGLE";
     };
 
 export interface ProfileCompletionStatus {
@@ -66,6 +75,14 @@ export interface EmailLinkPreview {
 }
 
 const CSRF_HEADER = "x-auth-csrf";
+
+/**
+ * sessionStorage key that tells the callback page which flow it is finishing.
+ *
+ * It is a wording hint only, never an authorisation: the API decides whether a
+ * callback signs in or links from the `state` row it created.
+ */
+export const GOOGLE_LINK_MARKER = "lor-google-link-flow";
 
 // In memory only. The token is a CSRF synchronizer value, not a credential,
 // but it has no reason to outlive the tab. Reloading the page fetches a fresh
@@ -128,6 +145,24 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   }
 }
 
+/** Same synchronizer-token rules as `post`, for state-changing DELETEs. */
+async function del<T>(path: string): Promise<T> {
+  const token = await getCsrfToken();
+  try {
+    const res = await api.delete<T>(path, {
+      headers: { [CSRF_HEADER]: token },
+    });
+    return res.data;
+  } catch (error) {
+    if (!isCsrfFailure(error)) throw error;
+    const fresh = await getCsrfToken(true);
+    const retry = await api.delete<T>(path, {
+      headers: { [CSRF_HEADER]: fresh },
+    });
+    return retry.data;
+  }
+}
+
 export async function getAuthMethods(): Promise<AuthMethods> {
   const res = await api.get<AuthMethods>("/auth/methods");
   return res.data;
@@ -158,6 +193,22 @@ export async function completeGoogleSignIn(
   state: string,
 ): Promise<PasswordlessCompletion> {
   return post<PasswordlessCompletion>("/auth/google/callback", { code, state });
+}
+
+/**
+ * Begin linking Google to the signed-in account.
+ *
+ * The API creates a transaction bound to the caller and returns the Google URL;
+ * the caller navigates to it. The response is a URL rather than a redirect so a
+ * cross-site page cannot start a link with a plain form or image request.
+ */
+export async function startGoogleLink(): Promise<{ authorizationUrl: string }> {
+  return post<{ authorizationUrl: string }>("/auth/google/link/start", {});
+}
+
+/** Remove the Google identity from the signed-in account. */
+export async function unlinkGoogle(): Promise<{ unlinked: true }> {
+  return del<{ unlinked: true }>("/auth/google/link");
 }
 
 export async function startEmailSignIn(

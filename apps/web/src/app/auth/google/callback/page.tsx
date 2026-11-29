@@ -10,6 +10,7 @@ import { currentInAppBrowser, inAppBrowserGuidance } from "@/lib/in-app-browser"
 import {
   authErrorMessage,
   completeGoogleSignIn,
+  GOOGLE_LINK_MARKER,
 } from "@/lib/auth-passwordless";
 
 type Phase = "working" | "error";
@@ -57,14 +58,27 @@ export default function GoogleCallbackPage() {
   const router = useRouter();
   const { checkAuth } = useAuth();
   const started = useRef(false);
+  const linkFlow = useRef(false);
   const [phase, setPhase] = useState<Phase>("working");
   const [error, setError] = useState("");
+  // A link flow starts from the profile, which leaves this marker so the
+  // callback can use "connect" wording instead of "sign in". It is a display
+  // hint only: the API decides what the callback actually does from the state.
+  const [linking, setLinking] = useState(false);
 
   useEffect(() => {
     // React Strict Mode runs effects twice in development. The authorization
     // code is single-use, so the second run must never re-POST it.
     if (started.current) return;
     started.current = true;
+
+    const isLinkFlow =
+      window.sessionStorage.getItem(GOOGLE_LINK_MARKER) === "1";
+    window.sessionStorage.removeItem(GOOGLE_LINK_MARKER);
+    if (isLinkFlow) {
+      linkFlow.current = true;
+      setLinking(true);
+    }
 
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code") ?? "";
@@ -100,7 +114,9 @@ export default function GoogleCallbackPage() {
         setError(
           authErrorMessage(
             err,
-            "We couldn't complete Google sign-in. Start again from the sign-in page.",
+            linkFlow.current
+              ? "We couldn't connect Google. Start again from your profile."
+              : "We couldn't complete Google sign-in. Start again from the sign-in page.",
           ),
         );
         setPhase("error");
@@ -111,10 +127,18 @@ export default function GoogleCallbackPage() {
   return (
     <AuthShell
       title={
-        phase === "error" ? "Google sign-in didn't complete" : "Signing you in"
+        phase === "error"
+          ? linking
+            ? "Google didn't connect"
+            : "Google sign-in didn't complete"
+          : linking
+            ? "Connecting your Google account"
+            : "Signing you in"
       }
       subtitle={
-        phase === "working" ? "Finishing the secure hand-off from Google." : undefined
+        phase === "working"
+          ? "Finishing the secure hand-off from Google."
+          : undefined
       }
     >
       {phase === "working" && (
@@ -138,14 +162,14 @@ export default function GoogleCallbackPage() {
             {error}
           </div>
           <Link
-            href="/login"
+            href={linking ? "/profile" : "/login"}
             className="flex items-center justify-center gap-2 w-full py-3 rounded-2xl text-sm font-semibold text-white"
             style={{
               background:
                 "linear-gradient(135deg, #0F6B6B 0%, #147878 40%, #1A9494 70%, #2DD4BF 100%)",
             }}
           >
-            Back to sign in
+            {linking ? "Back to profile" : "Back to sign in"}
             <ArrowRight className="h-4 w-4" />
           </Link>
         </div>

@@ -86,6 +86,10 @@ export interface FullProfile {
   phoneNumber: string | null;
   isActive: boolean;
   isEmailVerified: boolean;
+  /** False only while the account has no usable password (e.g. Google-only). */
+  passwordLoginEnabled: boolean;
+  /** Providers linked to this account. The subject is never sent to the browser. */
+  authIdentities: { provider: "GOOGLE"; createdAt: string }[];
   createdAt: string;
   department?: { id: string; name: string } | null;
   academicYear?: {

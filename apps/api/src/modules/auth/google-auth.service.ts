@@ -5,6 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { deriveTransientKey, openString, sealString } from './auth-envelope';
@@ -13,6 +14,7 @@ import { GoogleIdentityError, GoogleOidcClient } from './google-oidc.client';
 import {
   PasswordlessAuthService,
   type AuthCompletion,
+  type GoogleLinkCompletion,
 } from './passwordless.service';
 import {
   PROOF_FAILED_MESSAGE,
@@ -54,7 +56,8 @@ export class GoogleAuthService {
     private readonly oidc: GoogleOidcClient,
     private readonly passwordless: PasswordlessAuthService,
     private readonly methods: AuthMethodsConfig,
-    config: ConfigService,
+    private readonly jwt: JwtService,
+    private readonly config: ConfigService,
   ) {
     this.key = deriveTransientKey(
       config.get<string>('AUTH_TRANSIENT_ENCRYPTION_KEY'),
@@ -87,6 +90,25 @@ export class GoogleAuthService {
 
   /** Begin a sign-in: create the transaction and return the redirect target. */
   async start(returnTo: unknown): Promise<GoogleStart> {
+    return this.beginTransaction(null, returnTo);
+  }
+
+  /**
+   * Begin linking Google to an already signed-in user.
+   *
+   * The transaction is bound to that user; the callback links the verified
+   * subject to them instead of issuing a session. Requiring a session at start
+   * (and again at completion) is what stops a callback from being replayed into
+   * someone else's browser.
+   */
+  async startLink(userId: string): Promise<GoogleStart> {
+    return this.beginTransaction(userId, undefined);
+  }
+
+  private async beginTransaction(
+    userId: string | null,
+    returnTo: unknown,
+  ): Promise<GoogleStart> {
     this.assertEnabled();
     const key = this.requireKey();
 
@@ -102,10 +124,11 @@ export class GoogleAuthService {
     await this.prisma.authOAuthTransaction.create({
       data: {
         id: state,
+        userId,
         browserNonceHash: sha256(browserNonce),
         encryptedVerifier: sealString(key, OAUTH_AAD, codeVerifier),
         encryptedNonce: sealString(key, OAUTH_AAD, nonce),
-        returnPath: sanitizeReturnPath(returnTo),
+        returnPath: userId ? null : sanitizeReturnPath(returnTo),
         expiresAt: new Date(Date.now() + OAUTH_TRANSACTION_TTL_MS),
       },
     });
@@ -126,7 +149,8 @@ export class GoogleAuthService {
     code: string;
     state: string;
     browserNonce: string | undefined;
-  }): Promise<AuthCompletion> {
+    accessToken?: string;
+  }): Promise<AuthCompletion | GoogleLinkCompletion> {
     this.assertEnabled();
     const key = this.requireKey();
 
@@ -163,6 +187,22 @@ export class GoogleAuthService {
         idToken,
         expectedNonce: nonce,
       });
+
+      // A link transaction carries the user it was started for. Re-check the
+      // live session: if the browser signed out or switched account between
+      // start and callback, the link must not land on the wrong account.
+      if (claimed.userId) {
+        const sessionUserId = await this.sessionUserId(input.accessToken);
+        if (!sessionUserId || sessionUserId !== claimed.userId) {
+          throw new BadRequestException(PROOF_FAILED_MESSAGE);
+        }
+        return await this.passwordless.linkGoogleIdentity({
+          userId: claimed.userId,
+          email: identity.email,
+          subject: identity.subject,
+        });
+      }
+
       return await this.passwordless.completeGoogleSignIn({
         email: identity.email,
         subject: identity.subject,
@@ -176,6 +216,36 @@ export class GoogleAuthService {
       }
       throw error;
     }
+  }
+
+  /**
+   * The user id behind a live access token, or null. Used only to confirm that
+   * the browser completing a link flow is the same account that started it.
+   */
+  private async sessionUserId(
+    accessToken: string | undefined,
+  ): Promise<string | null> {
+    if (!accessToken) return null;
+    let sub: string | undefined;
+    let ver: number | undefined;
+    try {
+      const payload = await this.jwt.verifyAsync<{
+        sub?: string;
+        ver?: number;
+      }>(accessToken, { secret: this.config.get('JWT_ACCESS_SECRET') });
+      sub = payload.sub;
+      ver = payload.ver;
+    } catch {
+      return null;
+    }
+    if (!sub) return null;
+    const user = await this.prisma.user.findUnique({
+      where: { id: sub },
+      select: { isActive: true, sessionVersion: true },
+    });
+    if (!user || !user.isActive) return null;
+    if ((ver ?? 0) !== user.sessionVersion) return null;
+    return sub;
   }
 
   private async findTransaction(state: string) {
@@ -195,7 +265,9 @@ export class GoogleAuthService {
       data: { consumedAt: new Date() },
     });
     if (result.count !== 1) return null;
-    return this.prisma.authOAuthTransaction.findUnique({ where: { id: state } });
+    return this.prisma.authOAuthTransaction.findUnique({
+      where: { id: state },
+    });
   }
 
   private bindingMatches(

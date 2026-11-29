@@ -66,6 +66,17 @@ export type AuthCompletion =
       recoveredLegacyPassword?: true;
     };
 
+/**
+ * What a finished *link* flow produces. No session is issued: the person was
+ * already signed in, and the only effect is that a Google identity now points
+ * at their account.
+ */
+export interface GoogleLinkCompletion {
+  next: 'linked';
+  redirectTo: string;
+  provider: 'GOOGLE';
+}
+
 /** Public result of starting or resending a challenge. */
 export interface ChallengeStart {
   result: ChallengeStartResult;
@@ -1189,6 +1200,135 @@ export class PasswordlessAuthService {
       redirectTo: '/complete-profile',
       grantToken,
     };
+  }
+
+  /**
+   * Link a verified Google subject to an already signed-in account.
+   *
+   * Called only from the OAuth callback for a transaction that was started with
+   * a session. The checks that matter: the link must not overwrite a different
+   * Google identity, must not steal a subject already linked elsewhere, and must
+   * never be created for an account that cannot use Google sign-in.
+   */
+  async linkGoogleIdentity(input: {
+    userId: string;
+    email: string;
+    subject: string;
+  }): Promise<GoogleLinkCompletion> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: input.userId },
+      select: {
+        id: true,
+        role: true,
+        isActive: true,
+        isAnatomyReviewer: true,
+      },
+    });
+    if (!user || !user.isActive) {
+      throw new BadRequestException(PROOF_FAILED_MESSAGE);
+    }
+    if (isPasswordOnlyAccount(user)) {
+      // Administrators and reviewers are password-only by policy, so a Google
+      // link would be dead weight and a way to weaken that rule.
+      throw new ConflictException(
+        'Google sign-in is not available for this account.',
+      );
+    }
+
+    const linkedToUser = await this.prisma.authIdentity.findUnique({
+      where: {
+        userId_provider: { userId: user.id, provider: AuthProvider.GOOGLE },
+      },
+      select: { subject: true },
+    });
+    if (linkedToUser) {
+      if (linkedToUser.subject === input.subject) {
+        // Idempotent: connecting the same Google account twice is a no-op.
+        return { next: 'linked', redirectTo: '/profile', provider: 'GOOGLE' };
+      }
+      throw new ConflictException(
+        'A different Google account is already linked to this account. Unlink it first.',
+      );
+    }
+
+    const linkedElsewhere = await this.prisma.authIdentity.findUnique({
+      where: {
+        provider_subject: {
+          provider: AuthProvider.GOOGLE,
+          subject: input.subject,
+        },
+      },
+      select: { userId: true },
+    });
+    if (linkedElsewhere) {
+      throw new ConflictException(
+        'This Google account is already linked to another account.',
+      );
+    }
+
+    try {
+      await this.prisma.authIdentity.create({
+        data: {
+          userId: user.id,
+          provider: AuthProvider.GOOGLE,
+          subject: input.subject,
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        // Lost a race with another link; the unique keys are the source of truth.
+        throw new ConflictException('This Google account is already linked.');
+      }
+      throw error;
+    }
+
+    await this.audit('AUTH_GOOGLE_IDENTITY_LINKED', user.id, {
+      method: 'GOOGLE',
+    });
+    return { next: 'linked', redirectTo: '/profile', provider: 'GOOGLE' };
+  }
+
+  /**
+   * Unlink Google from an account, refusing when it would lock the person out.
+   *
+   * The only safe definition of "out" we can enforce here is "no usable
+   * password". An account created through Google has no password until one is
+   * set through the reset flow, so it must set one first. The controller cannot
+   * check this itself without duplicating the rule.
+   */
+  async unlinkGoogleIdentity(userId: string): Promise<{ unlinked: true }> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, passwordLoginEnabled: true },
+    });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    const identity = await this.prisma.authIdentity.findUnique({
+      where: {
+        userId_provider: { userId, provider: AuthProvider.GOOGLE },
+      },
+      select: { id: true },
+    });
+    if (!identity) {
+      throw new BadRequestException('Google is not linked to this account.');
+    }
+
+    if (!user.passwordLoginEnabled) {
+      throw new ConflictException(
+        'Set a password before unlinking Google so you can still sign in. Use "Forgot password" on the sign-in page, then try again.',
+      );
+    }
+
+    await this.prisma.authIdentity.delete({ where: { id: identity.id } });
+    await this.audit('AUTH_GOOGLE_IDENTITY_UNLINKED', user.id, {
+      method: 'GOOGLE',
+    });
+    return { unlinked: true };
   }
 
   private async issueGrant(input: {

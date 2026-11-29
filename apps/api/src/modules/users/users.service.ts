@@ -1093,7 +1093,15 @@ export class UsersService {
         phoneNumber: true,
         isActive: true,
         isEmailVerified: true,
+        // Whether the account can sign in with a password. The profile uses it
+        // to decide whether Google may be unlinked safely.
+        passwordLoginEnabled: true,
         createdAt: true,
+        // Linked external identities, without the provider subject: the browser
+        // only needs to know which providers are connected.
+        authIdentities: {
+          select: { provider: true, createdAt: true },
+        },
         department: { select: { id: true, name: true } },
         academicYear: {
           select: {
