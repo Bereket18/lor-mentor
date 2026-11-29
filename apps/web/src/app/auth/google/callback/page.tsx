@@ -77,6 +77,9 @@ export default function GoogleCallbackPage() {
     window.sessionStorage.removeItem(GOOGLE_LINK_MARKER);
     if (isLinkFlow) {
       linkFlow.current = true;
+      // One-time read of a browser-only store; this is exactly the "sync with an
+      // external system" case, not a render cascade.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setLinking(true);
     }
 
