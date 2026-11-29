@@ -1,5 +1,6 @@
 import {
   INestApplication,
+  ServiceUnavailableException,
   ValidationPipe,
   type ExecutionContext,
 } from '@nestjs/common';
@@ -89,6 +90,8 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
     let nextIdentity: GoogleVerifiedIdentity | null = null;
     /** Set to make the code exchange itself fail. */
     let exchangeFails = false;
+    /** Set to make the provider unreachable, as a real outage looks. */
+    let providerOutage = false;
     /** The last authorization request the service built. */
     let lastAuthorization: {
       state: string;
@@ -146,6 +149,13 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
         },
       ),
       exchangeCode: jest.fn(async () => {
+        if (providerOutage) {
+          // What the real client throws when Google is unreachable: a retryable
+          // 503, never the uniform "we couldn't complete" failure.
+          throw new ServiceUnavailableException(
+            'Google sign-in is temporarily unavailable. Please try again in a moment.',
+          );
+        }
         if (exchangeFails) {
           throw new GoogleIdentityError('code exchange failed');
         }
@@ -712,6 +722,24 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       exchangeFails = false;
       expect(res.status).toBe(400);
       expect(res.body).toMatchObject({ message: PROOF_FAILED_MESSAGE });
+    });
+
+    it('answers a provider outage with a retryable 503, not a failed sign-in', async () => {
+      nextIdentity = {
+        subject: `subject-new-${suffix}`,
+        email: emails.newcomer,
+      };
+      providerOutage = true;
+      const before = issuedSessions.length;
+      const { state, agent } = await start();
+
+      const res = await callback(agent, state);
+      providerOutage = false;
+
+      expect(res.status).toBe(503);
+      expect(JSON.stringify(res.body)).toMatch(/try again/i);
+      // No session, and nothing is reported as a successful sign-in.
+      expect(issuedSessions).toHaveLength(before);
     });
 
     it('refuses a callback with no binding cookie', async () => {
