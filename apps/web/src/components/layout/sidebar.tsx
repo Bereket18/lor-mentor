@@ -7,7 +7,7 @@ import {
   LayoutDashboard, BookOpen, Bot, CreditCard, MessageSquare,
   BarChart3, User, Bell, LogOut, GraduationCap, Layers,
   ChevronLeft, ChevronRight, ShieldAlert, Landmark, HeartPulse,
-  CircleHelp,
+  CircleHelp, Inbox, Tags,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
@@ -31,13 +31,14 @@ const adminNav = [
   { href: "/admin/anatomy",    icon: HeartPulse,      label: "Anatomy publishing" },
   { href: "/admin/payments",   icon: CreditCard,      label: "Payments" },
   { href: "/admin/banks",      icon: Landmark,        label: "Payment banks" },
-  { href: "/admin/plans",      icon: CreditCard,      label: "Plans" },
+  { href: "/admin/plans",      icon: Tags,          label: "Plans" },
   { href: "/admin/courses",    icon: BookOpen,        label: "Courses" },
   { href: "/admin/moderation", icon: ShieldAlert,     label: "Moderation" },
   { href: "/admin/audit",      icon: BarChart3,       label: "Audit Logs" },
-  // A question mark, to match the help centre. Administrators answer the
-  // tickets, so the inbox reads as "support", not "emergency".
-  { href: "/admin/support",    icon: CircleHelp,      label: "Support inbox" },
+  // A tray, to match what the page is: a queue of tickets waiting to be
+  // answered. The question-mark icon belongs to asking for help, not to
+  // answering it.
+  { href: "/admin/support",    icon: Inbox,           label: "Support inbox" },
 ];
 
 const teacherNav = [
