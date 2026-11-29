@@ -178,6 +178,31 @@ export const SUPPORT_FAQ_CATEGORY_ORDER: Array<{
   { value: "OTHER", label: "Other" },
 ];
 
+/**
+ * The questions the help centre opens with.
+ *
+ * Curated and ordered rather than "the first five in the file": the list is
+ * meant to be the five entry points students actually need, so adding an
+ * article above them must not push a common one out of view. Every id here
+ * must exist in `SUPPORT_FAQ_ARTICLES`; the unit tests check that.
+ */
+export const SUPPORT_FAQ_FEATURED_IDS = [
+  "cannot-sign-in",
+  "payment-still-pending",
+  "course-material-missing",
+  "receipt-rejected",
+  "how-tickets-work",
+] as const;
+
+/** The five featured articles, in the order above, missing ids dropped. */
+export function featuredFaq(): FaqArticle[] {
+  const byId = new Map(SUPPORT_FAQ_ARTICLES.map((article) => [article.id, article]));
+  return SUPPORT_FAQ_FEATURED_IDS.flatMap((id) => {
+    const article = byId.get(id);
+    return article ? [article] : [];
+  });
+}
+
 /** Case-insensitive search over the question, answer text and keywords. */
 export function searchFaq(
   query: string,
