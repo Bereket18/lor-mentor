@@ -6,12 +6,38 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { useAuth } from "@/hooks/use-auth";
+import { currentInAppBrowser, inAppBrowserGuidance } from "@/lib/in-app-browser";
 import {
   authErrorMessage,
   completeGoogleSignIn,
 } from "@/lib/auth-passwordless";
 
 type Phase = "working" | "error";
+
+/**
+ * Calm, specific copy for the `error` values Google returns to the callback.
+ *
+ * `access_denied` is a person deciding not to continue, and
+ * `disallowed_useragent` is Google refusing the app's built-in browser — both
+ * are ordinary, fixable situations, so neither is worded like a failure. Any
+ * other value falls back to the generic message rather than echoing Google's
+ * raw text.
+ */
+function refusalMessage(refused: string, hasCodeAndState: boolean): string {
+  if (refused === "access_denied") {
+    return "No problem — you chose not to continue with Google. You can sign in another way, or try Google again from the sign-in page.";
+  }
+  if (refused === "disallowed_useragent") {
+    return inAppBrowserGuidance(currentInAppBrowser());
+  }
+  if (refused) {
+    return "Google sign-in was cancelled or refused. Start again from the sign-in page.";
+  }
+  if (!hasCodeAndState) {
+    return "This sign-in link is incomplete. Start again from the sign-in page.";
+  }
+  return "We couldn't complete Google sign-in. Start again from the sign-in page.";
+}
 
 /**
  * The page Google redirects to after the consent screen.
@@ -55,11 +81,7 @@ export default function GoogleCallbackPage() {
       // An async function's microtask: the read above is synchronization with
       // the browser, not derived React state.
       void Promise.resolve().then(() => {
-        setError(
-          refused
-            ? "Google sign-in was cancelled or refused. Start again from the sign-in page."
-            : "This sign-in link is incomplete. Start again from the sign-in page.",
-        );
+        setError(refusalMessage(refused, Boolean(code && state)));
         setPhase("error");
       });
       return;

@@ -13,6 +13,7 @@ import { ThemeToggle } from "@/components/shared/theme-toggle";
 import { BrandLogo } from "@/components/shared/brand-logo";
 import { useAuth } from "@/hooks/use-auth";
 import { useHydrated } from "@/hooks/use-hydrated";
+import { currentInAppBrowser, inAppBrowserGuidance } from "@/lib/in-app-browser";
 import {
   authErrorMessage,
   getAuthMethods,
@@ -120,6 +121,18 @@ export default function LoginPage() {
   const [cooldown, setCooldown] = useState(0);
   const [emailBusy, setEmailBusy] = useState(false);
   const [notice, setNotice] = useState("");
+
+  // Google refuses its consent screen inside an app's built-in browser. Reading
+  // the user agent after mount (never during render, to avoid a hydration
+  // mismatch) lets the page warn before the round-trip, when "open in browser"
+  // is still an easy fix. The microtask keeps the setState out of the effect
+  // body, matching the callback page's pattern.
+  const [inAppBrowser, setInAppBrowser] = useState<string | null>(null);
+  useEffect(() => {
+    const detected = currentInAppBrowser();
+    if (!detected) return;
+    void Promise.resolve().then(() => setInAppBrowser(detected));
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -509,6 +522,39 @@ export default function LoginPage() {
                 <GoogleGlyph />
                 Continue with Google
               </a>
+
+              {inAppBrowser && (
+                <p
+                  role="note"
+                  className="mt-2 rounded-xl px-3 py-2 text-xs"
+                  style={{
+                    background: "rgba(45,212,191,0.10)",
+                    border: "1px solid rgba(45,212,191,0.25)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  {inAppBrowserGuidance(inAppBrowser)}
+                </p>
+              )}
+
+              {/* Consent sentence (Phase 3). The method is offered only when the
+                  API advertises it, so this is the one place to state what
+                  continuing with Google agrees to. */}
+              <p className="mt-2 text-center text-[11px] leading-relaxed text-muted">
+                By continuing with Google you agree to our{" "}
+                <Link href="/terms" className="underline hover:text-secondary">
+                  Terms of use
+                </Link>{" "}
+                and{" "}
+                <Link
+                  href="/privacy"
+                  className="underline hover:text-secondary"
+                >
+                  Privacy notice
+                </Link>
+                .
+              </p>
+
               <div className="flex items-center gap-3 mt-4">
                 <span
                   aria-hidden

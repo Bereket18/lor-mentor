@@ -933,7 +933,13 @@ describe('PasswordlessAuthService.completeGoogleSignIn', () => {
     prisma.user.findUnique.mockResolvedValue({ id: 'existing-user' });
 
     await expect(service.completeGoogleSignIn(IDENTITY)).rejects.toThrow(
-      BadRequestException,
+      ConflictException,
+    );
+    // The one non-uniform failure: it points at the method that will work
+    // instead of the generic retry message, and it is safe to name the address
+    // because Google has already verified the caller controls it.
+    await expect(service.completeGoogleSignIn(IDENTITY)).rejects.toThrow(
+      /link Google from your profile/,
     );
     expect(prisma.enrollmentGrant.create).not.toHaveBeenCalled();
     const audits = prisma.auditLog.create.mock.calls as Array<
@@ -991,7 +997,7 @@ describe('PasswordlessAuthService.completeGoogleSignIn', () => {
         subject: 'google-subject-123',
         returnPath: null,
       }),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toThrow(ConflictException);
 
     expect(prisma.user.update).not.toHaveBeenCalled();
     expect(prisma.user.create).not.toHaveBeenCalled();

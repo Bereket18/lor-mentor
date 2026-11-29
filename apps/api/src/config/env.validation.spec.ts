@@ -484,6 +484,70 @@ describe('validateEnv', () => {
     ).toThrow(/GOOGLE_REDIRECT_URI must use https in production/);
   });
 
+  it('requires the Google redirect URI to match WEB_PUBLIC_URL in production', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'production',
+        JWT_ACCESS_SECRET: 'prod-access',
+        JWT_REFRESH_SECRET: 'prod-refresh',
+        DATABASE_URL: 'postgresql://localhost/prod',
+        WEB_PUBLIC_URL: 'https://app.example.com',
+        AUTH_GOOGLE_ENABLED: 'true',
+        GOOGLE_CLIENT_ID: 'client-id.apps.googleusercontent.com',
+        GOOGLE_CLIENT_SECRET: 'client-secret',
+        GOOGLE_REDIRECT_URI: 'https://sso.example.com/auth/google/callback',
+        AUTH_TRANSIENT_ENCRYPTION_KEY: 'k'.repeat(32),
+      }),
+    ).toThrow(
+      /GOOGLE_REDIRECT_URI must equal https:\/\/app\.example\.com\/auth\/google\/callback in production/,
+    );
+  });
+
+  it('accepts the production redirect URI derived from WEB_PUBLIC_URL', () => {
+    const config = {
+      ...secureProductionConfig,
+      AUTH_GOOGLE_ENABLED: 'true',
+      GOOGLE_CLIENT_ID: 'client-id.apps.googleusercontent.com',
+      GOOGLE_CLIENT_SECRET: 'client-secret',
+      GOOGLE_REDIRECT_URI: 'https://app.example.com/auth/google/callback',
+      AUTH_TRANSIENT_ENCRYPTION_KEY: 'k'.repeat(32),
+    };
+
+    expect(validateEnv({ ...config })).toEqual(config);
+  });
+
+  it('accepts a bare Google allowed domain, with or without the @', () => {
+    const config = {
+      NODE_ENV: 'test',
+      JWT_ACCESS_SECRET: 'test-access',
+      JWT_REFRESH_SECRET: 'test-refresh',
+      DATABASE_URL: 'postgresql://localhost/test',
+      AUTH_GOOGLE_ENABLED: 'true',
+      GOOGLE_CLIENT_ID: 'client-id.apps.googleusercontent.com',
+      GOOGLE_CLIENT_SECRET: 'client-secret',
+      AUTH_TRANSIENT_ENCRYPTION_KEY: 'k'.repeat(32),
+      AUTH_GOOGLE_ALLOWED_DOMAIN: '@college.edu',
+    };
+
+    expect(validateEnv({ ...config })).toEqual(config);
+  });
+
+  it('rejects a malformed Google allowed domain', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        JWT_ACCESS_SECRET: 'test-access',
+        JWT_REFRESH_SECRET: 'test-refresh',
+        DATABASE_URL: 'postgresql://localhost/test',
+        AUTH_GOOGLE_ENABLED: 'true',
+        GOOGLE_CLIENT_ID: 'client-id.apps.googleusercontent.com',
+        GOOGLE_CLIENT_SECRET: 'client-secret',
+        AUTH_TRANSIENT_ENCRYPTION_KEY: 'k'.repeat(32),
+        AUTH_GOOGLE_ALLOWED_DOMAIN: 'not a domain',
+      }),
+    ).toThrow(/AUTH_GOOGLE_ALLOWED_DOMAIN must be a bare domain/);
+  });
+
   it('still accepts an explicit false Google flag', () => {
     const config = {
       NODE_ENV: 'test',

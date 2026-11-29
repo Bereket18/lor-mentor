@@ -4,10 +4,13 @@ import { OAuth2Client } from 'google-auth-library';
 import {
   GOOGLE_AUTHORIZATION_ENDPOINT,
   GOOGLE_MAX_IAT_SKEW_MS,
+  GOOGLE_PROVIDER_UNAVAILABLE_MESSAGE,
   GoogleIdentityError,
   GoogleOidcClient,
   assertGoogleIdentity,
   buildGoogleAuthorizationUrl,
+  isProviderFailure,
+  normalizeAllowedDomain,
 } from './google-oidc.client';
 
 // Keep the real enum, but replace the network client with a mock.
@@ -66,6 +69,9 @@ describe('buildGoogleAuthorizationUrl', () => {
     expect(url.searchParams.get('code_challenge')).toBe('cc');
     expect(url.searchParams.get('code_challenge_method')).toBe('S256');
     expect(url.searchParams.get('access_type')).toBe('online');
+    // Always ask which account: a shared browser must not silently reuse the
+    // previous person's Google session.
+    expect(url.searchParams.get('prompt')).toBe('select_account');
   });
 });
 
@@ -93,13 +99,19 @@ describe('assertGoogleIdentity', () => {
 
   it('throws on a nonce mismatch', () => {
     expect(() =>
-      assertGoogleIdentity(tokenPayload({ nonce: 'other' }) as never, 'nonce-abc'),
+      assertGoogleIdentity(
+        tokenPayload({ nonce: 'other' }) as never,
+        'nonce-abc',
+      ),
     ).toThrow(/nonce/);
   });
 
   it('throws when the nonce is missing', () => {
     expect(() =>
-      assertGoogleIdentity(tokenPayload({ nonce: undefined }) as never, 'nonce-abc'),
+      assertGoogleIdentity(
+        tokenPayload({ nonce: undefined }) as never,
+        'nonce-abc',
+      ),
     ).toThrow(/nonce/);
   });
 
@@ -146,6 +158,83 @@ describe('assertGoogleIdentity', () => {
         now,
       ),
     ).not.toThrow();
+  });
+
+  describe('allowed domain', () => {
+    it('normalises the configured domain', () => {
+      expect(normalizeAllowedDomain('  @College.EDU  ')).toBe('college.edu');
+      expect(normalizeAllowedDomain('college.edu')).toBe('college.edu');
+      expect(normalizeAllowedDomain('')).toBeNull();
+      expect(normalizeAllowedDomain(undefined)).toBeNull();
+    });
+
+    it('allows a verified address inside the domain', () => {
+      expect(
+        assertGoogleIdentity(
+          tokenPayload({ email: 'student@college.edu' }) as never,
+          'nonce-abc',
+          new Date(),
+          'college.edu',
+        ),
+      ).toEqual({
+        subject: 'google-subject-123',
+        email: 'student@college.edu',
+      });
+    });
+
+    it('rejects a verified address outside the domain', () => {
+      expect(() =>
+        assertGoogleIdentity(
+          tokenPayload({ email: 'student@gmail.com' }) as never,
+          'nonce-abc',
+          new Date(),
+          'college.edu',
+        ),
+      ).toThrow(/allowed domain/);
+    });
+
+    it('rejects a hosted-domain claim that contradicts the setting', () => {
+      // A mismatch on `hd` is a token from a different Workspace tenant.
+      expect(() =>
+        assertGoogleIdentity(
+          tokenPayload({
+            email: 'student@college.edu',
+            hd: 'other.edu',
+          }) as never,
+          'nonce-abc',
+          new Date(),
+          'college.edu',
+        ),
+      ).toThrow(/hosted domain/);
+    });
+
+    it('does not restrict when no domain is configured', () => {
+      expect(() =>
+        assertGoogleIdentity(
+          tokenPayload({ email: 'student@gmail.com' }) as never,
+          'nonce-abc',
+          new Date(),
+          null,
+        ),
+      ).not.toThrow();
+    });
+  });
+});
+
+describe('isProviderFailure', () => {
+  it('treats 5xx, timeouts and dropped connections as retryable', () => {
+    expect(isProviderFailure({ response: { status: 503 } })).toBe(true);
+    expect(isProviderFailure({ response: { status: 500 } })).toBe(true);
+    expect(isProviderFailure({ code: 'ETIMEDOUT' })).toBe(true);
+    expect(isProviderFailure({ code: 'ECONNRESET' })).toBe(true);
+  });
+
+  it('leaves a caller error and an unknown value alone', () => {
+    expect(isProviderFailure({ response: { status: 400 } })).toBe(false);
+    expect(isProviderFailure({ response: { status: 401 } })).toBe(false);
+    expect(isProviderFailure(new Error('nope'))).toBe(false);
+    expect(isProviderFailure(null)).toBe(false);
+    expect(isProviderFailure('a string')).toBe(false);
   });
 });
 
@@ -269,6 +358,86 @@ describe('GoogleOidcClient', () => {
     await expect(
       client.verifyIdToken({ idToken: 'jwt', expectedNonce: 'n' }),
     ).rejects.toThrow('id token verification failed');
+  });
+
+  it('reports a provider outage on exchange as a retryable 503', async () => {
+    const outage = Object.assign(new Error('upstream 503'), {
+      response: { status: 503 },
+    });
+    MockOAuth2Client.mockImplementation(() => ({
+      getToken: jest.fn().mockRejectedValue(outage),
+    }));
+    const client = new GoogleOidcClient(buildConfig());
+
+    await expect(
+      client.exchangeCode({ code: 'c', codeVerifier: 'v' }),
+    ).rejects.toThrow(ServiceUnavailableException);
+    await expect(
+      client.exchangeCode({ code: 'c', codeVerifier: 'v' }),
+    ).rejects.toThrow(GOOGLE_PROVIDER_UNAVAILABLE_MESSAGE);
+  });
+
+  it('reports a network outage on exchange as a retryable 503', async () => {
+    const dropped = Object.assign(new Error('socket hang up'), {
+      code: 'ECONNRESET',
+    });
+    MockOAuth2Client.mockImplementation(() => ({
+      getToken: jest.fn().mockRejectedValue(dropped),
+    }));
+    const client = new GoogleOidcClient(buildConfig());
+
+    await expect(
+      client.exchangeCode({ code: 'c', codeVerifier: 'v' }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('reports a provider outage while fetching signing keys as a 503', async () => {
+    MockOAuth2Client.mockImplementation(() => ({
+      verifyIdToken: jest
+        .fn()
+        .mockRejectedValue(
+          Object.assign(new Error('bad gateway'), {
+            response: { status: 502 },
+          }),
+        ),
+    }));
+    const client = new GoogleOidcClient(buildConfig());
+
+    await expect(
+      client.verifyIdToken({ idToken: 'jwt', expectedNonce: 'n' }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('keeps an invalid grant a hard failure, not a provider outage', async () => {
+    // A 400 is the caller's code being wrong; mapping it to 503 would invite a
+    // pointless retry of a spent authorization code.
+    MockOAuth2Client.mockImplementation(() => ({
+      getToken: jest.fn().mockRejectedValue(
+        Object.assign(new Error('invalid_grant'), {
+          response: { status: 400 },
+        }),
+      ),
+    }));
+    const client = new GoogleOidcClient(buildConfig());
+
+    await expect(
+      client.exchangeCode({ code: 'spent', codeVerifier: 'v' }),
+    ).rejects.toBeInstanceOf(GoogleIdentityError);
+  });
+
+  it('applies the configured allowed domain to a verified token', async () => {
+    MockOAuth2Client.mockImplementation(() => ({
+      verifyIdToken: jest.fn().mockResolvedValue({
+        getPayload: () => tokenPayload({ email: 'student@gmail.com' }),
+      }),
+    }));
+    const client = new GoogleOidcClient(
+      buildConfig({ AUTH_GOOGLE_ALLOWED_DOMAIN: 'college.edu' }),
+    );
+
+    await expect(
+      client.verifyIdToken({ idToken: 'jwt', expectedNonce: 'nonce-abc' }),
+    ).rejects.toThrow(/allowed domain/);
   });
 
   it('enforces the nonce after library verification', async () => {

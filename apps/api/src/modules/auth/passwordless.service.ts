@@ -25,6 +25,7 @@ import {
   CHALLENGE_TTL_MS,
   ENROLLMENT_TTL_MS,
   GENERIC_ISSUED_MESSAGE,
+  GOOGLE_EMAIL_CONFLICT_MESSAGE,
   MAX_CHALLENGE_ATTEMPTS,
   MAX_CHALLENGES_PER_DAY,
   MAX_CHALLENGES_PER_HOUR,
@@ -1168,7 +1169,10 @@ export class PasswordlessAuthService {
       await this.audit('AUTH_GOOGLE_EMAIL_CONFLICT', existing.id, {
         method: 'GOOGLE',
       });
-      throw new BadRequestException(PROOF_FAILED_MESSAGE);
+      // Deliberately distinguishable: Google has verified the address, so the
+      // caller already controls it and the only useful next step is to sign in
+      // with the method that exists and link Google afterwards.
+      throw new ConflictException(GOOGLE_EMAIL_CONFLICT_MESSAGE);
     }
 
     // Newcomer: the same restricted profile grant as an email signup. No user
