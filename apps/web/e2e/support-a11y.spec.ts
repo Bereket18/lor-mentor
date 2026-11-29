@@ -89,7 +89,9 @@ for (const theme of THEMES) {
       await expectNoHorizontalOverflow(page, "admin queue (/admin/support)");
 
       await page.goto(threadHref, { waitUntil: "networkidle" });
-      await expect(page.getByRole("tab").first()).toBeVisible({ timeout: 45_000 });
+      await expect(page.getByRole("tab").first()).toBeVisible({
+        timeout: 45_000,
+      });
       await page.getByRole("tab", { name: /internal notes/i }).click();
       await expectNoHorizontalOverflow(page, `admin thread (${threadHref})`);
     });
@@ -131,7 +133,8 @@ async function measureContrast(
         layers.push(toRgba(getComputedStyle(node).backgroundColor));
       }
       let result: [number, number, number, number] = [255, 255, 255, 1];
-      for (let i = layers.length - 1; i >= 0; i--) result = over(layers[i], result);
+      for (let i = layers.length - 1; i >= 0; i--)
+        result = over(layers[i], result);
       return result;
     };
     const lum = ([r, g, b]: number[]) => {
@@ -148,7 +151,8 @@ async function measureContrast(
       const fg = over(toRgba(style.color), bg);
       const [hi, lo] = [lum(fg), lum(bg)].sort((a, b) => b - a);
       return {
-        text: (el.textContent ?? "").trim().slice(0, 40) ||
+        text:
+          (el.textContent ?? "").trim().slice(0, 40) ||
           (el as HTMLInputElement).placeholder ||
           el.getAttribute("aria-label") ||
           el.tagName,
@@ -164,7 +168,9 @@ function expectAa(
   results: Awaited<ReturnType<typeof measureContrast>>,
   label: string,
 ) {
-  expect(results.length, `${label}: found nothing to measure`).toBeGreaterThan(0);
+  expect(results.length, `${label}: found nothing to measure`).toBeGreaterThan(
+    0,
+  );
   const failing = results.filter((r) => r.ratio < AA_TEXT);
   expect(
     failing,
@@ -192,7 +198,9 @@ for (const theme of THEMES) {
       await signIn(page, ADMIN_EMAIL, ADMIN_PASSWORD, "admin");
       await page.goto("/admin/support", { waitUntil: "networkidle" });
       await expect(
-        page.getByRole("link", { name: /transfer is still marked pending/i }).first(),
+        page
+          .getByRole("link", { name: /transfer is still marked pending/i })
+          .first(),
       ).toBeVisible({ timeout: 45_000 });
       expectAa(
         await measureContrast(page, "main span.rounded-full.font-semibold"),
@@ -206,11 +214,34 @@ for (const theme of THEMES) {
       await setTheme(page, theme);
       await signIn(page, STUDENT_EMAIL, STUDENT_PASSWORD);
       await page.goto("/support/new", { waitUntil: "networkidle" });
-      await expect(page.locator("#ticket-subject")).toBeVisible({ timeout: 45_000 });
+      await expect(page.locator("#ticket-subject")).toBeVisible({
+        timeout: 45_000,
+      });
 
       // Filled values and placeholders are measured as typed text.
       await page.locator("#ticket-subject").fill("Contrast check subject");
       await page.locator("#ticket-body").fill("Contrast check body text here.");
+
+      // The ticket-topic cards, before any is chosen: their labels are text on
+      // a coloured surface and must clear AA too.
+      expectAa(
+        await measureContrast(page, "main fieldset button"),
+        `topic cards (${theme})`,
+      );
+
+      // With no topic chosen the primary action is disabled; a disabled
+      // control still has to be readable, not just dimmed away.
+      expectAa(
+        await measureContrast(page, "form button.btn-primary:disabled"),
+        `disabled primary action (${theme})`,
+      );
+
+      // A topic that is not about money reveals the themed Select, which there
+      // is none of on the untouched form.
+      await page
+        .getByRole("group", { name: "Topic" })
+        .getByRole("button", { name: /account or sign-in/i })
+        .click();
 
       expectAa(
         await measureContrast(page, "#ticket-subject, #ticket-body"),
@@ -222,7 +253,7 @@ for (const theme of THEMES) {
       );
 
       // The Select trigger, then an option inside the opened popup.
-      const trigger = page.getByRole("combobox").first();
+      const trigger = page.getByRole("combobox", { name: "Related ticket" });
       expectAa(
         await measureContrast(page, '[role="combobox"]'),
         `Select trigger (${theme})`,

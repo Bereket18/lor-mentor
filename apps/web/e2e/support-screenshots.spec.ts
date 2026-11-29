@@ -25,7 +25,7 @@ import {
  * name a disposable database (the same rule the fixture seeder uses). It does
  * not read any .env file; the URL is only checked by name, never connected to.
  *
- * Output: C:\Users\<you>\Desktop\lor-screens\support-polish\ (override with
+ * Output: C:\Users\<you>\Desktop\lor-screens\support-polish-2\ (override with
  * SUPPORT_SCREENSHOT_DIR). Each surface is captured at 390 and 1280 px, in
  * both themes, so the review can compare light/dark and phone/desktop.
  */
@@ -36,7 +36,7 @@ test.skip(
 
 const OUT_DIR =
   process.env.SUPPORT_SCREENSHOT_DIR ??
-  path.join(homedir(), "Desktop", "lor-screens", "support-polish");
+  path.join(homedir(), "Desktop", "lor-screens", "support-polish-2");
 
 const WIDTHS = [390, 1280] as const;
 const THEMES: Theme[] = ["light", "dark"];
@@ -53,7 +53,10 @@ function assertDisposableDatabaseUrl(url: string | undefined) {
   } catch {
     /* falls through to the refusal below */
   }
-  if (!name || !(/(e2e|test|disposable|qa)/i.test(name) || name === "lor_mentor_ci")) {
+  if (
+    !name ||
+    !(/(e2e|test|disposable|qa)/i.test(name) || name === "lor_mentor_ci")
+  ) {
     throw new Error(
       `Refusing to capture against "${name || "(unparseable)"}": the database name must contain e2e, test, disposable or qa.`,
     );
@@ -73,7 +76,11 @@ test.beforeEach(() => {
 });
 
 /** A gradient PNG big enough to look like a real screenshot thumbnail. */
-function gradientPng(width: number, height: number, tint: [number, number, number]) {
+function gradientPng(
+  width: number,
+  height: number,
+  tint: [number, number, number],
+) {
   const crcTable = Array.from({ length: 256 }, (_, n) => {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
@@ -104,7 +111,7 @@ function gradientPng(width: number, height: number, tint: [number, number, numbe
       const stripe = Math.floor(y / 20) % 2 === 0 ? 1 : 0.8;
       row[1 + x * 3] = Math.round(tint[0] * stripe * (x / width));
       row[2 + x * 3] = Math.round(tint[1] * stripe);
-      row[3 + x * 3] = Math.round(tint[2] * stripe * (1 - y / height * 0.4));
+      row[3 + x * 3] = Math.round(tint[2] * stripe * (1 - (y / height) * 0.4));
     }
     rows.push(row);
   }
@@ -121,9 +128,11 @@ async function settle(page: Page) {
   await page.evaluate(() => document.fonts.ready);
   // Let thumbnails (authenticated blob fetches) finish painting.
   await expect(
-    page.locator("img").evaluateAll((imgs) =>
-      imgs.every((img) => (img as HTMLImageElement).complete),
-    ),
+    page
+      .locator("img")
+      .evaluateAll((imgs) =>
+        imgs.every((img) => (img as HTMLImageElement).complete),
+      ),
   ).resolves.toBe(true);
 }
 
@@ -183,13 +192,28 @@ test("student screens: help centre, new ticket, thread", async ({ page }) => {
       await expect(page.locator("main h1, main h2").first()).toBeVisible();
       await shot(page, "help-center", width, theme);
 
+      // The grouped "browse all topics" view of the FAQ.
+      await page.getByRole("button", { name: /browse all topics/i }).click();
+      await expect(
+        page.getByRole("button", { name: /show fewer/i }),
+      ).toBeVisible();
+      await shot(page, "help-center-browse-all", width, theme);
+
       await page.goto("/support/new", { waitUntil: "networkidle" });
-      await page.locator("#ticket-subject").fill("My transfer is still marked pending");
+      await page
+        .locator("#ticket-subject")
+        .fill("My transfer is still marked pending");
       await page
         .locator("#ticket-body")
         .fill(
           "I paid by bank transfer on Monday and the payment still says pending. The bank screenshots are attached.",
         );
+      // Pick the payment topic so the topic-specific "Related payment" field is
+      // in frame alongside the topic cards.
+      await page
+        .getByRole("group", { name: "Topic" })
+        .getByRole("button", { name: /payment or receipt/i })
+        .click();
       await page.locator('input[type="file"]').setInputFiles([
         {
           name: "bank-receipt.png",
@@ -208,10 +232,45 @@ test("student screens: help centre, new ticket, thread", async ({ page }) => {
       await expect(
         page.getByRole("button", { name: "Remove transfer-confirmation.png" }),
       ).toBeVisible();
-      // Frame the top of the form: topic (required), related payment and the
-      // related-ticket picker are the changes under review.
+      // Frame the top of the form: the topic cards (required) and the
+      // topic-specific "Related payment" field are the changes under review.
       await page.setViewportSize({ width, height: 1100 });
-      await shot(page, "new-ticket", width, theme, page.locator("#ticket-subject"));
+      await shot(
+        page,
+        "new-ticket",
+        width,
+        theme,
+        page.locator("#ticket-subject"),
+      );
+
+      // The confirmation screen after sending. The create call is answered
+      // locally so the capture does not change the fixture database (the seeded
+      // student already holds the maximum number of open tickets).
+      await page.route("**/api/v1/support/tickets*", async (route) => {
+        if (route.request().method() !== "POST") {
+          await route.continue();
+          return;
+        }
+        await route.fulfill({
+          status: 201,
+          contentType: "application/json",
+          body: JSON.stringify({
+            id: "stub-ticket-id",
+            ticketNumber: "T-000999",
+            subject: "My transfer is still marked pending",
+            category: "PAYMENT",
+            status: "OPEN",
+            messages: [],
+          }),
+        });
+      });
+      await page.getByRole("button", { name: /send ticket/i }).click();
+      await expect(
+        page.getByRole("heading", { name: /ticket sent/i }),
+      ).toBeVisible({ timeout: 20_000 });
+      await page.setViewportSize({ width, height: width === 390 ? 1000 : 900 });
+      await shot(page, "new-ticket-sent", width, theme);
+      await page.unroute("**/api/v1/support/tickets*");
 
       await page.setViewportSize({
         width,
@@ -246,9 +305,17 @@ test("admin screens: queue and the thread with internal notes open", async ({
 
       await page.goto("/admin/support", { waitUntil: "networkidle" });
       await expect(
-        page.getByRole("link", { name: /transfer is still marked pending/i }).first(),
+        page
+          .getByRole("link", { name: /transfer is still marked pending/i })
+          .first(),
       ).toBeVisible();
       await shot(page, "admin-queue", width, theme);
+
+      // The Filters popover, which applies as it changes.
+      await page.getByRole("button", { name: /^filters/i }).click();
+      await expect(page.getByText(/changes apply immediately/i)).toBeVisible();
+      await shot(page, "admin-queue-filters", width, theme);
+      await page.keyboard.press("Escape");
 
       // Taller than the default so the student card, payment deep-link and the
       // "First reply" row in Ticket actions are all in frame.

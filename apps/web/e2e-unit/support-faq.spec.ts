@@ -1,8 +1,10 @@
 import { expect, test } from "@playwright/test";
 import {
+  featuredFaq,
   searchFaq,
   SUPPORT_EXPECTED_REPLY_NOTE,
   SUPPORT_FAQ_ARTICLES,
+  SUPPORT_FAQ_FEATURED_IDS,
 } from "../src/lib/support-faq";
 
 test.describe("help-centre content", () => {
@@ -16,9 +18,7 @@ test.describe("help-centre content", () => {
 
   test("the one reply-time sentence promises no number", () => {
     expect(SUPPORT_EXPECTED_REPLY_NOTE).not.toMatch(/\d/);
-    expect(SUPPORT_EXPECTED_REPLY_NOTE.toLowerCase()).not.toContain(
-      "within",
-    );
+    expect(SUPPORT_EXPECTED_REPLY_NOTE.toLowerCase()).not.toContain("within");
     expect(SUPPORT_EXPECTED_REPLY_NOTE.toLowerCase()).not.toContain(
       "business day",
     );
@@ -35,6 +35,24 @@ test.describe("help-centre content", () => {
   });
 });
 
+test.describe("featuredFaq", () => {
+  test("returns exactly the five featured articles, in the given order", () => {
+    const featured = featuredFaq();
+    expect(featured).toHaveLength(5);
+    expect(featured.map((a) => a.id)).toEqual([...SUPPORT_FAQ_FEATURED_IDS]);
+  });
+
+  test("every featured id resolves to a real article", () => {
+    const ids = new Set(SUPPORT_FAQ_ARTICLES.map((a) => a.id));
+    for (const id of SUPPORT_FAQ_FEATURED_IDS) {
+      expect(ids.has(id), `featured id "${id}" has no article`).toBe(true);
+    }
+    expect(new Set(SUPPORT_FAQ_FEATURED_IDS).size).toBe(
+      SUPPORT_FAQ_FEATURED_IDS.length,
+    );
+  });
+});
+
 test.describe("searchFaq", () => {
   test("returns everything for an empty search", () => {
     expect(searchFaq("")).toHaveLength(SUPPORT_FAQ_ARTICLES.length);
@@ -42,9 +60,7 @@ test.describe("searchFaq", () => {
 
   test("matches the question, body and hidden keywords", () => {
     expect(searchFaq("under review").length).toBeGreaterThan(0);
-    expect(searchFaq("5 mb").map((a) => a.id)).toContain(
-      "attachments-privacy",
-    );
+    expect(searchFaq("5 mb").map((a) => a.id)).toContain("attachments-privacy");
     expect(searchFaq("chapa").length).toBeGreaterThan(0);
   });
 
