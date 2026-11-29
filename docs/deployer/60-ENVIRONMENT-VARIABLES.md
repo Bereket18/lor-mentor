@@ -148,7 +148,8 @@ versa) locks the API out of its own database.
 | `AUTH_TRANSIENT_ENCRYPTION_KEY` | Encrypts queued sign-in mail and seals OAuth transactions | R when either flag is on | S | A third `openssl rand -hex 32` | **Must differ** |
 | `GOOGLE_CLIENT_ID` | OAuth 2.0 web client identifier | R when Google sign-in is on | S | Google Cloud console → APIs & Services → Credentials | Separate client per environment |
 | `GOOGLE_CLIENT_SECRET` | OAuth 2.0 web client secret | R when Google sign-in is on | S | Google Cloud console → Credentials | Separate client per environment |
-| `GOOGLE_REDIRECT_URI` | Where Google returns the authorisation code | O | S | `https://<web-host>/auth/google/callback` | Same shape, different host |
+| `GOOGLE_REDIRECT_URI` | Where Google returns the authorisation code | O (derived from `WEB_PUBLIC_URL`) | S | `https://<web-host>/auth/google/callback` | In production an explicit value must equal `WEB_PUBLIC_URL` + `/auth/google/callback` |
+| `AUTH_GOOGLE_ALLOWED_DOMAIN` | Refuses Google accounts outside one Workspace domain | O (empty = any verified account) | S | The college's domain, e.g. `college.edu` (no `@`) | Same |
 
 Anyone holding `JWT_ACCESS_SECRET` can forge an administrator session. These two
 values are the most sensitive in the file.
@@ -360,7 +361,9 @@ than starting with a bad configuration:
 - When `AUTH_GOOGLE_ENABLED=true`: `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
   are present and not placeholders; `AUTH_TRANSIENT_ENCRYPTION_KEY` is ≥ 32
   characters and not a placeholder; an explicit `GOOGLE_REDIRECT_URI` is an
-  absolute URL and HTTPS in production.
+  absolute URL, HTTPS in production, and in production exactly
+  `WEB_PUBLIC_URL` + `/auth/google/callback`; `AUTH_GOOGLE_ALLOWED_DOMAIN`, if
+  set, is a bare domain such as `college.edu`.
 
 The web app validates `NEXT_PUBLIC_API_URL` separately, in its own process, at
 **build** time (`next.config.ts`) and **request** time (`/api/proxy`) — see §3.
