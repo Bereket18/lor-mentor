@@ -76,8 +76,7 @@ test.describe("Google sign-in entry points (method disabled)", () => {
     const me = await page.request.get("/api/v1/me");
     expect(me.status()).toBe(401);
   });
-
-  });
+});
 
 /**
  * Refusals that arrive as a query value, not as a failed exchange. Neither
@@ -208,9 +207,7 @@ test.describe("Google sign-in entry points (method enabled)", () => {
     await expect(page).toHaveURL(/accounts\.google\.com/, {
       timeout: 15_000,
     });
-    await expect
-      .poll(() => authorizationUrl, { timeout: 15_000 })
-      .not.toBe("");
+    await expect.poll(() => authorizationUrl, { timeout: 15_000 }).not.toBe("");
 
     const url = new URL(authorizationUrl);
     expect(url.searchParams.get("response_type")).toBe("code");
@@ -296,9 +293,7 @@ test.describe("linking Google from the profile", () => {
     await expect(page).toHaveURL(/accounts\.google\.com/, {
       timeout: 15_000,
     });
-    await expect
-      .poll(() => authorizationUrl, { timeout: 15_000 })
-      .not.toBe("");
+    await expect.poll(() => authorizationUrl, { timeout: 15_000 }).not.toBe("");
 
     const url = new URL(authorizationUrl);
     expect(url.searchParams.get("prompt")).toBe("select_account");
