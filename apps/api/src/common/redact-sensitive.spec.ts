@@ -43,6 +43,55 @@ describe('redactSensitiveFields', () => {
     ).toEqual({ token: REDACTED, newPassword: REDACTED });
   });
 
+  it('redacts every OAuth/OIDC credential from the Google flow', () => {
+    // These are all single-use or bearer values: a leaked live `state` or
+    // `nonce` lets an attacker forge a callback before the real browser lands,
+    // and the tokens are usable credentials in their own right.
+    const body = {
+      state: 'csrf-nonce-value',
+      nonce: 'replay-guard-value',
+      code: '4/0AeanS0…',
+      codeVerifier: 'pkce-verifier-value',
+      idToken: 'eyJhbGciOi…',
+      accessToken: 'ya29.a0…',
+      refreshToken: '1//0g…',
+    };
+
+    const result = redactSensitiveFields(body) as Record<string, unknown>;
+
+    expect(result).toEqual({
+      state: REDACTED,
+      nonce: REDACTED,
+      code: REDACTED,
+      codeVerifier: REDACTED,
+      idToken: REDACTED,
+      accessToken: REDACTED,
+      refreshToken: REDACTED,
+    });
+    const serialized = JSON.stringify(result);
+    for (const secret of Object.values(body)) {
+      expect(serialized).not.toContain(secret);
+    }
+  });
+
+  it('redacts snake_case OAuth parameters as well as camelCase', () => {
+    // The authorization request and token exchange speak snake_case, so the
+    // same values arrive under both spellings depending on the caller.
+    expect(
+      redactSensitiveFields({
+        code_verifier: 'v',
+        id_token: 'i',
+        access_token: 'a',
+        refresh_token: 'r',
+      }),
+    ).toEqual({
+      code_verifier: REDACTED,
+      id_token: REDACTED,
+      access_token: REDACTED,
+      refresh_token: REDACTED,
+    });
+  });
+
   it('matches key names case-insensitively', () => {
     expect(
       redactSensitiveFields({ Password: 'p', NEWPASSWORD: 'q', Code: '123456' }),

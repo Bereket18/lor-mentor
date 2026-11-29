@@ -10,11 +10,18 @@
  *   - `POST /auth/register`       → `{ ..., password }`
  *   - `POST /auth/login`          → `{ email, password }`
  *   - `POST /auth/reset-password` → `{ token, newPassword }`
+ *   - `POST /auth/google/…`       → `{ state }`, `{ code, codeVerifier }`, …
  *
  * So a database hiccup on any of those routes would ship a usable verification
  * code or password to a third-party error tracker, where it is retained and
  * visible to anyone with dashboard access. Error tracking is for diagnosing
  * failures, and no diagnosis needs the secret itself.
+ *
+ * The OAuth/OIDC fields are included for the same reason. `state` and `nonce`
+ * are single-use CSRF and replay guards: a leaked live value lets an attacker
+ * forge a callback before the browser that owns it does. `code_verifier`,
+ * `id_token`, `access_token` and `refresh_token` are all bearer material for
+ * the same flow.
  *
  * Redaction rather than dropping the body entirely: the remaining fields (the
  * email, a department id, a request shape) are exactly what makes a 500
@@ -32,6 +39,12 @@ export const REDACTED = '[redacted]';
  * losing triage value for no gain. `code` covers the six-digit email
  * verification code and any other one-time code; the rest cover the passwords
  * and tokens this API accepts.
+ *
+ * Both spellings are listed where a field arrives in either shape: the JSON
+ * bodies use camelCase, while the OAuth parameters are snake_case
+ * (`code_verifier`, `id_token`, …). Case-folding turns `accessToken` into
+ * `accesstoken` but leaves `access_token` untouched, so both entries are
+ * required.
  */
 const SENSITIVE_KEYS: ReadonlySet<string> = new Set([
   'code',
@@ -43,11 +56,20 @@ const SENSITIVE_KEYS: ReadonlySet<string> = new Set([
   'passwordconfirmation',
   'token',
   'accesstoken',
+  'access_token',
   'refreshtoken',
+  'refresh_token',
   'passwordresettoken',
   'verifytoken',
   'secret',
   'clientsecret',
+  // OAuth/OIDC authorization-code flow.
+  'state',
+  'nonce',
+  'codeverifier',
+  'code_verifier',
+  'idtoken',
+  'id_token',
 ]);
 
 /**
