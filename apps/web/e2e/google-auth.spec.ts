@@ -92,9 +92,9 @@ test.describe("Google callback refusals", () => {
       waitUntil: "networkidle",
     });
 
-    await expect(page.getByRole("alert")).toContainText(
-      /chose not to continue with Google/i,
-    );
+    await expect(
+      page.getByRole("alert").filter({ hasText: /chose not to continue/i }),
+    ).toBeVisible();
     await expect(
       page.getByRole("link", { name: /back to sign in/i }),
     ).toBeVisible();
@@ -109,9 +109,9 @@ test.describe("Google callback refusals", () => {
       waitUntil: "networkidle",
     });
 
-    await expect(page.getByRole("alert")).toContainText(
-      /cancelled or refused/i,
-    );
+    await expect(
+      page.getByRole("alert").filter({ hasText: /cancelled or refused/i }),
+    ).toBeVisible();
     expect(page.url()).not.toContain("temporarily_unavailable");
   });
 
@@ -128,8 +128,8 @@ test.describe("Google callback refusals", () => {
         waitUntil: "networkidle",
       });
 
-      const alert = page.getByRole("alert");
-      await expect(alert).toContainText(/Instagram/);
+      const alert = page.getByRole("alert").filter({ hasText: /Instagram/ });
+      await expect(alert).toBeVisible();
       await expect(alert).toContainText(/Open in browser/i);
     });
   });
@@ -242,7 +242,9 @@ test.describe("Google sign-in entry points (method enabled)", () => {
     await expect(
       page.getByRole("heading", { name: /didn't complete/i }),
     ).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByRole("alert")).toContainText(/couldn't complete sign-in/i);
+    await expect(
+      page.getByRole("alert").filter({ hasText: /couldn't complete sign-in/i }),
+    ).toBeVisible();
     expect(new URL(page.url()).search).toBe("");
 
     const me = await page.request.get("/api/v1/me");
