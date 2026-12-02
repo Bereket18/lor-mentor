@@ -166,13 +166,20 @@ function LocalPreview({
         onClick={onRemove}
         aria-label={`Remove ${file.name}`}
         title={`Remove ${file.name}`}
-        className="absolute -right-3 -top-3 flex h-11 w-11 items-center justify-center"
+        className="group/remove absolute -right-3 -top-3 flex h-11 w-11 items-center justify-center"
       >
         {/* 44 px hit area; the visible disc stays small enough not to cover
-            the preview. */}
+            the preview. Neutral by default: removing a file is reversible
+            (pick it again), so it must not carry the error colour that means
+            "something went wrong". The disc turns red only on hover, when the
+            intent to delete is unambiguous. */}
         <span
-          className="flex h-7 w-7 items-center justify-center rounded-full text-white shadow-lg"
-          style={{ background: "var(--state-error)" }}
+          className="flex h-7 w-7 items-center justify-center rounded-full border transition-colors hover:!border-transparent hover:!bg-[var(--state-error)] hover:!text-white"
+          style={{
+            background: "var(--bg-elevated)",
+            borderColor: "var(--glass-border)",
+            color: "var(--text-secondary)",
+          }}
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </span>

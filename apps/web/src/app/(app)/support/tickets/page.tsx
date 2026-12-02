@@ -6,7 +6,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ChevronRight,
-  Loader2,
   MessageSquarePlus,
   Ticket,
 } from "lucide-react";
@@ -20,6 +19,8 @@ import type {
 } from "@/lib/support-types";
 import { Select } from "@/components/ui/select";
 import { StatusPill, UnreadDot } from "@/components/support/status-pill";
+import { EmptyState } from "@/components/ui/empty-state";
+import { TicketRowsSkeleton } from "@/components/ui/skeleton";
 
 const STATUS_FILTERS: Array<{ value: SupportStatus | "ALL"; label: string }> = [
   { value: "ALL", label: "All tickets" },
@@ -77,8 +78,7 @@ export default function SupportTicketsPage() {
           </div>
           <Link
             href="/support/new"
-            className="inline-flex h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-            style={{ background: "var(--teal)" }}
+            className="btn-primary inline-flex h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold"
           >
             <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
             New ticket
@@ -106,14 +106,7 @@ export default function SupportTicketsPage() {
 
       <section aria-label="Your tickets" aria-busy={listQuery.isFetching}>
         {listQuery.isPending ? (
-          <div className="flex items-center justify-center rounded-2xl border p-10">
-            <Loader2
-              className="h-5 w-5 animate-spin"
-              style={{ color: "var(--text-secondary)" }}
-              aria-hidden="true"
-            />
-            <span className="sr-only">Loading tickets</span>
-          </div>
+          <TicketRowsSkeleton label="Loading tickets" rows={4} />
         ) : listQuery.isError ? (
           <div
             className="rounded-2xl border p-5"
@@ -132,34 +125,37 @@ export default function SupportTicketsPage() {
             </button>
           </div>
         ) : tickets.length === 0 ? (
-          <div
-            className="rounded-2xl border p-8 text-center"
-            style={{
-              borderColor: "var(--glass-border)",
-              background: "var(--bg-glass)",
-            }}
-          >
-            <Ticket
-              className="mx-auto h-7 w-7"
-              style={{ color: "var(--text-secondary)" }}
-              aria-hidden="true"
-            />
-            <p className="mt-2 text-sm font-medium text-primary">
-              {status === "ALL"
-                ? "No tickets yet"
-                : "No tickets with that status"}
-            </p>
-            <p className="mt-1 text-sm text-secondary">
-              Open a ticket and the college will answer here and by email.
-            </p>
-            <Link
-              href="/support/new"
-              className="mt-3 inline-flex h-11 items-center rounded-xl px-4 text-sm font-semibold text-white"
-              style={{ background: "var(--teal)" }}
-            >
-              Open a ticket
-            </Link>
-          </div>
+          <EmptyState
+            icon={Ticket}
+            title={status === "ALL" ? "No tickets yet" : "No tickets with that status"}
+            description={
+              status === "ALL"
+                ? "Open a ticket and the college will answer here and by email."
+                : "Try another status, or open a new ticket about a different problem."
+            }
+            action={
+              status === "ALL" ? (
+                <Link
+                  href="/support/new"
+                  className="btn-primary inline-flex h-11 items-center rounded-xl px-4 text-sm font-semibold"
+                >
+                  Open a ticket
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setStatus("ALL")}
+                  className="inline-flex h-11 items-center gap-2 rounded-xl border px-4 text-sm font-semibold transition-colors hover:bg-[var(--teal-dim)]"
+                  style={{
+                    borderColor: "var(--glass-border)",
+                    color: "var(--teal-text)",
+                  }}
+                >
+                  Show all tickets
+                </button>
+              )
+            }
+          />
         ) : (
           <ul className="space-y-2">
             {tickets.map((ticket) => (

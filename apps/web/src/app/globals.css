@@ -659,3 +659,24 @@
   }
 }
 
+
+/* -- Support surfaces ------------------------------------------ */
+/* A disabled primary action must stay legible. Fading the teal with
+   opacity alone washes the label out below 4.5:1, so a disabled primary
+   keeps a solid neutral surface and uses secondary text instead. */
+.btn-primary {
+  background-color: var(--teal);
+  border: 1px solid transparent;
+  color: #ffffff;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+.btn-primary:hover:not(:disabled) {
+  background-color: var(--teal-hover);
+}
+.btn-primary:disabled {
+  background-color: var(--bg-elevated);
+  border-color: var(--glass-border);
+  color: var(--text-secondary);
+  cursor: not-allowed;
+  opacity: 1;
+}

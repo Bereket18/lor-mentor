@@ -50,7 +50,9 @@ async function openPaymentTicketAsStudent(page: Page) {
     .getByRole("link", { name: new RegExp(PAYMENT_TICKET_SUBJECT, "i") })
     .click();
   // A dev server compiles the dynamic route on first visit.
-  await expect(page).toHaveURL(/\/support\/tickets\/[^/]+$/, { timeout: 45_000 });
+  await expect(page).toHaveURL(/\/support\/tickets\/[^/]+$/, {
+    timeout: 45_000,
+  });
   await expect(
     page.getByRole("heading", { name: PAYMENT_TICKET_SUBJECT }),
   ).toBeVisible({ timeout: 20_000 });
@@ -78,7 +80,9 @@ test.describe("student help centre", () => {
     ).toHaveCount(0);
     await expect(page.getByText(/internal notes/i)).toHaveCount(0);
     await expect(page.getByText(INTERNAL_NOTE_SNIPPET)).toHaveCount(0);
-    await expect(page.getByText(/visible only to administrators/i)).toHaveCount(0);
+    await expect(page.getByText(/visible only to administrators/i)).toHaveCount(
+      0,
+    );
   });
 
   test("the admin inbox is out of reach for a student", async ({ page }) => {
@@ -93,7 +97,9 @@ test.describe("student help centre", () => {
     await openPaymentTicketAsStudent(page);
 
     // The reply below adds a message, so earlier runs leave extra thumbnails.
-    const thumbnails = page.getByRole("button", { name: /open attachment \d+/i });
+    const thumbnails = page.getByRole("button", {
+      name: /open attachment \d+/i,
+    });
     await expect(thumbnails.first()).toBeVisible();
     const before = await thumbnails.count();
 
@@ -115,11 +121,15 @@ test.describe("student help centre", () => {
       .fill("Attaching the bank screenshot you asked for.");
     await page.getByRole("button", { name: "Send reply" }).click();
 
-    await expect(page.getByText(/Reply sent\./i)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/Reply sent\./i)).toBeVisible({
+      timeout: 20_000,
+    });
     // The server re-encoded the image and the second thumbnail came back from
     // the authenticated blob endpoint, so the whole pipeline worked.
     await expect(thumbnails).toHaveCount(before + 1, { timeout: 20_000 });
-    await expect(page.getByText(/Attaching the bank screenshot/i).first()).toBeVisible();
+    await expect(
+      page.getByText(/Attaching the bank screenshot/i).first(),
+    ).toBeVisible();
   });
 });
 
@@ -134,7 +144,9 @@ test.describe("staff support inbox", () => {
       .getByRole("link", { name: new RegExp(PAYMENT_TICKET_SUBJECT, "i") })
       .first()
       .click();
-    await expect(page).toHaveURL(/\/admin\/support\/[^/]+$/, { timeout: 45_000 });
+    await expect(page).toHaveURL(/\/admin\/support\/[^/]+$/, {
+      timeout: 45_000,
+    });
 
     // The positive control for the student test: the note is here.
     const notesTab = page.getByRole("tab", { name: /internal notes/i });
@@ -148,6 +160,14 @@ test.describe("staff support inbox", () => {
     await page.keyboard.press("ArrowLeft");
     await expect(conversationTab).toHaveAttribute("aria-selected", "true");
 
+    // The reply composer carries the canned-reply picker beside Send.
+    await expect(
+      page.getByRole("combobox", { name: /insert a canned reply/i }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /send to student/i }),
+    ).toBeVisible();
+
     await notesTab.click();
     await expect(page.getByText(INTERNAL_NOTE_SNIPPET)).toBeVisible();
 
@@ -159,9 +179,9 @@ test.describe("staff support inbox", () => {
 
     // The student's phone is masked until an audited Reveal.
     await expect(page.getByText(/Phone number hidden/i)).toBeAttached();
-    await expect(
-      page.getByRole("link", { name: "+251911000111" }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "+251911000111" })).toHaveCount(
+      0,
+    );
     await page.getByRole("button", { name: /^reveal$/i }).click();
     await expect(
       page.getByRole("link", { name: "+251911000111" }),
@@ -214,10 +234,11 @@ test.describe("new ticket form", () => {
       timeout: 45_000,
     });
 
-    // No preselected topic: the student has to say what the ticket is about,
-    // and the form will not send until they do.
-    const topic = page.getByRole("combobox", { name: "Topic" });
-    await expect(topic).toContainText(/choose a topic/i);
+    // No preselected topic: the topic cards are offered, none is chosen, and
+    // the form will not send until one is.
+    const topics = page.getByRole("group", { name: "Topic" });
+    await expect(topics).toBeVisible();
+    await expect(topics.getByRole("button", { pressed: true })).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: /send ticket/i }),
     ).toBeDisabled();
@@ -225,6 +246,10 @@ test.describe("new ticket form", () => {
     // The old free-text reference box is gone; the student picks one of their
     // own earlier tickets instead.
     await expect(page.getByLabel(/reference/i)).toHaveCount(0);
+
+    // Choosing a topic that is not about money reveals the earlier-ticket
+    // picker.
+    await topics.getByRole("button", { name: /account or sign-in/i }).click();
     const related = page.getByRole("combobox", { name: "Related ticket" });
     await expect(related).toBeVisible();
     await related.click();
@@ -233,19 +258,77 @@ test.describe("new ticket form", () => {
     ).toBeVisible();
     await page.keyboard.press("Escape");
 
-    // One link, not two: choosing a payment replaces the earlier-ticket picker
-    // rather than asking for both.
+    // One link, not two: choosing a payment topic replaces the earlier-ticket
+    // picker rather than asking for both.
+    await topics.getByRole("button", { name: /payment or receipt/i }).click();
+    await expect(
+      page.getByRole("combobox", { name: "Related ticket" }),
+    ).toHaveCount(0);
     const payment = page.getByRole("combobox", { name: "Related payment" });
+    await expect(payment).toBeVisible();
     await payment.click();
     await page
       .getByRole("option")
       .filter({ hasNotText: /no payment/i })
       .first()
       .click();
-    await expect(
-      page.getByRole("combobox", { name: "Related ticket" }),
-    ).toHaveCount(0);
     await expect(page.getByText(/Linked to /)).toBeVisible();
+  });
+
+  test("confirms the ticket after it is sent instead of redirecting", async ({
+    page,
+  }) => {
+    await signIn(page, STUDENT_EMAIL, STUDENT_PASSWORD);
+
+    // The confirmation screen is the point of this test, so the create call is
+    // answered locally. The seeded student already holds the maximum number of
+    // open tickets, so a real create would be refused; stubbing the response
+    // lets the screen be exercised without changing the fixture database.
+    await page.route("**/api/v1/support/tickets*", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({
+          id: "stub-ticket-id",
+          ticketNumber: "T-000999",
+          subject: "A question about my studies",
+          category: "OTHER",
+          status: "OPEN",
+          messages: [],
+        }),
+      });
+    });
+
+    await page.goto("/support/new", { waitUntil: "networkidle" });
+    await expect(page.locator("#ticket-subject")).toBeVisible({
+      timeout: 45_000,
+    });
+
+    await page
+      .getByRole("group", { name: "Topic" })
+      .getByRole("button", { name: /something else/i })
+      .click();
+    await page.locator("#ticket-subject").fill("A question about my studies");
+    await page
+      .locator("#ticket-body")
+      .fill("I would like to ask about my study plan for this term.");
+
+    await page.getByRole("button", { name: /send ticket/i }).click();
+
+    // A confirmation screen, not a jump into the thread: the student sees the
+    // number and can open it deliberately.
+    await expect(
+      page.getByRole("heading", { name: /ticket sent/i }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/T-000999/)).toBeVisible();
+    await expect(page).toHaveURL(/\/support\/new$/);
+    await expect(
+      page.getByRole("link", { name: /open the ticket/i }),
+    ).toBeVisible();
   });
 
   test("the password and card warning appears once", async ({ page }) => {
@@ -285,6 +368,88 @@ test.describe("staff queue", () => {
 
     // The awaiting-student ticket reads from the college's side of the clock.
     await expect(rows.nth(2)).toContainText(/with student /i);
+  });
+
+  test("shows a live count on every status tab and a one-line preview", async ({
+    page,
+  }) => {
+    await signIn(page, ADMIN_EMAIL, ADMIN_PASSWORD, "admin");
+    await page.goto("/admin/support", { waitUntil: "networkidle" });
+    const queue = page.getByRole("region", { name: "Ticket queue" });
+    await expect(queue.getByRole("listitem").first()).toBeVisible({
+      timeout: 45_000,
+    });
+
+    // The seeded fixtures hold five tickets: two open, one awaiting the
+    // student, one resolved and one closed. The tabs carry the totals so the
+    // shape of the queue is visible without opening a filter.
+    const tabs = page.getByRole("group", { name: "Filter by status" });
+    await expect(tabs.getByRole("button", { name: /^all/i })).toContainText(
+      "5",
+    );
+    await expect(
+      tabs.getByRole("button", { name: /needs an answer/i }),
+    ).toContainText("2");
+    await expect(
+      tabs.getByRole("button", { name: /waiting for student/i }),
+    ).toContainText("1");
+    await expect(
+      tabs.getByRole("button", { name: /^resolved/i }),
+    ).toContainText("1");
+    await expect(tabs.getByRole("button", { name: /^closed/i })).toContainText(
+      "1",
+    );
+
+    // Each row previews the latest message in one line. The awaiting-student
+    // ticket's newest message is a staff reply, so it is marked "You:"; that
+    // ticket is left alone by every other test, so the preview is stable.
+    const anatomyRow = queue
+      .getByRole("listitem")
+      .filter({ hasText: /anatomy model does not load/i });
+    await expect(anatomyRow).toContainText(/You:/);
+    await expect(anatomyRow).toContainText(/clear site data/i);
+
+    // The wrong-receipt row's newest message is the student's own words, and
+    // it has no assignee.
+    const receiptRow = queue
+      .getByRole("listitem")
+      .filter({ hasText: /wrong receipt attached/i });
+    await expect(receiptRow).toContainText(/cousin's receipt by mistake/i);
+    await expect(receiptRow).toContainText(/unassigned/i);
+
+    // The assignee is shown with an avatar; the seeded admin took the payment
+    // ticket.
+    const paymentRow = queue
+      .getByRole("listitem")
+      .filter({ hasText: /transfer is still marked pending/i });
+    await expect(paymentRow).toContainText(/Dawit Tesfaye/);
+  });
+
+  test("the Filters popover applies as it changes", async ({ page }) => {
+    await signIn(page, ADMIN_EMAIL, ADMIN_PASSWORD, "admin");
+    await page.goto("/admin/support", { waitUntil: "networkidle" });
+    const queue = page.getByRole("region", { name: "Ticket queue" });
+    await expect(queue.getByRole("listitem").first()).toBeVisible({
+      timeout: 45_000,
+    });
+
+    await page.getByRole("button", { name: /^filters/i }).click();
+    await expect(page.getByText(/changes apply immediately/i)).toBeVisible();
+
+    // Picking a category narrows the list at once: no Apply to forget.
+    await page.getByRole("combobox", { name: "Filter by category" }).click();
+    await page.getByRole("option", { name: "Course or materials" }).click();
+
+    await expect(queue.getByRole("listitem")).toHaveCount(1, {
+      timeout: 15_000,
+    });
+    await expect(queue.getByRole("listitem").first()).toContainText(
+      /pharmacology slides/i,
+    );
+    // The trigger reports how many filters are live.
+    await expect(page.getByRole("button", { name: /^filters/i })).toContainText(
+      "1",
+    );
   });
 
   test("filters apply on change and there is no Apply button", async ({

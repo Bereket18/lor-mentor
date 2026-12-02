@@ -24,6 +24,7 @@ import {
 import type { StudentTicketDetail } from "@/lib/support-types";
 import { StatusPill } from "@/components/support/status-pill";
 import { MessageComposer, TicketThread } from "@/components/support/thread";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export default function StudentTicketThreadPage() {
   const params = useParams<{ id: string }>();
@@ -98,13 +99,23 @@ export default function StudentTicketThreadPage() {
 
   if (detailQuery.isPending) {
     return (
-      <div className="flex items-center justify-center p-10">
-        <Loader2
-          className="h-5 w-5 animate-spin"
-          style={{ color: "var(--text-secondary)" }}
-          aria-hidden="true"
-        />
-        <span className="sr-only">Loading ticket</span>
+      <div className="mx-auto max-w-3xl space-y-4" aria-busy="true">
+        <Link
+          href="/support/tickets"
+          className="inline-flex h-9 items-center gap-1.5 text-xs font-semibold"
+          style={{ color: "var(--teal)" }}
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          My tickets
+        </Link>
+        <div className="space-y-3" role="status" aria-label="Loading ticket">
+          <Skeleton className="h-6 w-40" />
+          <Skeleton className="h-8 w-3/4" />
+          <div className="space-y-3 pt-3">
+            <Skeleton className="h-20 w-2/3" />
+            <Skeleton className="ml-auto h-20 w-2/3" />
+          </div>
+        </div>
       </div>
     );
   }
@@ -157,16 +168,33 @@ export default function StudentTicketThreadPage() {
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             My tickets
           </Link>
-          <div className="flex flex-wrap items-center gap-1">
-            {/* The resolve action belongs with the ticket's own header, not
-                after the conversation, so it stays discoverable on a long
-                thread. */}
+          <Link
+            href="/support/new"
+            className="inline-flex h-9 items-center gap-1.5 text-xs font-semibold"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
+            New ticket
+          </Link>
+        </div>
+
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className="text-[11px] font-semibold uppercase tracking-wide"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {detail.ticketNumber}
+            </span>
+            <StatusPill status={detail.status} />
+            {/* The resolve action sits with the status it changes, so the
+                student reads "resolved" and the way to get there together. */}
             {!readOnly && !isResolved && !isClosed && (
               <button
                 type="button"
                 onClick={() => resolveTicket.mutate()}
                 disabled={resolveTicket.isPending}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors hover:bg-[var(--teal-dim)] disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors hover:bg-[var(--teal-dim)] disabled:opacity-50"
                 style={{
                   borderColor: "var(--glass-border)",
                   color: "var(--text-secondary)",
@@ -180,26 +208,6 @@ export default function StudentTicketThreadPage() {
                 Mark as resolved
               </button>
             )}
-            <Link
-              href="/support/new"
-              className="inline-flex h-9 items-center gap-1.5 text-xs font-semibold"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
-              New ticket
-            </Link>
-          </div>
-        </div>
-
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className="text-[11px] font-semibold uppercase tracking-wide"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              {detail.ticketNumber}
-            </span>
-            <StatusPill status={detail.status} />
             <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
               {categoryLabel(detail.category)}
             </span>
@@ -294,16 +302,19 @@ export default function StudentTicketThreadPage() {
       )}
 
       <section aria-label="Conversation" className="space-y-4">
-        {detail.messages.length === 0 ? null : (
-          <TicketThread messages={detail.messages} perspective="student" />
-        )}
+        <TicketThread
+          messages={detail.messages}
+          perspective="student"
+          emptyText="No messages yet. Write the first reply below."
+        />
       </section>
 
       <section
-        className="rounded-2xl border p-4"
+        className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-20 rounded-2xl border p-4 backdrop-blur lg:bottom-0"
         style={{
           borderColor: "var(--glass-border)",
-          background: "var(--bg-glass)",
+          background: "var(--glass-bg)",
+          boxShadow: "0 -8px 24px rgba(0,0,0,0.18)",
         }}
         aria-label="Reply"
       >

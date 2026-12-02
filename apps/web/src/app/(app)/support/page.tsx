@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
   CircleHelp,
-  Loader2,
+  Inbox,
   Lock,
   MessageSquarePlus,
   ShieldCheck,
@@ -24,6 +24,7 @@ import type {
   StudentTicketSummary,
 } from "@/lib/support-types";
 import { StatusPill, UnreadDot } from "@/components/support/status-pill";
+import { InlineLinesSkeleton } from "@/components/ui/skeleton";
 
 const LIST_KEY = ["support", "tickets", "help"] as const;
 
@@ -67,8 +68,7 @@ export default function HelpCentrePage() {
         <div className="flex flex-wrap gap-2">
           <Link
             href="/support/new"
-            className="inline-flex h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-            style={{ background: "var(--teal)" }}
+            className="btn-primary inline-flex h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold"
           >
             <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
             New ticket
@@ -126,10 +126,16 @@ export default function HelpCentrePage() {
             <p className="mt-2 text-xs" style={{ color: "var(--text-secondary)" }}>
               {SUPPORT_EXPECTED_REPLY_NOTE}
             </p>
+            {/* The page's one primary action is "New ticket" in the header. This
+                one repeats the same destination, so it stays secondary rather
+                than competing for the same emphasis. */}
             <Link
               href="/support/new"
-              className="mt-3 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-              style={{ background: "var(--teal)" }}
+              className="mt-3 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border px-4 text-sm font-semibold transition-colors hover:bg-[var(--teal-dim)]"
+              style={{
+                borderColor: "var(--glass-border)",
+                color: "var(--teal-text)",
+              }}
             >
               <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
               Open a ticket
@@ -161,18 +167,19 @@ export default function HelpCentrePage() {
             </div>
 
             {ticketsQuery.isPending ? (
-              <p className="mt-3 flex items-center gap-2 text-sm text-secondary">
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                Loading…
-              </p>
+              <InlineLinesSkeleton lines={3} />
             ) : ticketsQuery.isError ? (
               <p className="mt-3 text-sm text-secondary">
                 Could not load your tickets right now.
               </p>
             ) : tickets.length === 0 ? (
-              <p className="mt-3 text-sm text-secondary">
-                No tickets yet. When you open one, it appears here.
-              </p>
+              <div className="mt-3 flex items-start gap-2 text-sm text-secondary">
+                <Inbox
+                  className="mt-0.5 h-4 w-4 flex-shrink-0"
+                  aria-hidden="true"
+                />
+                <span>No tickets yet. When you open one, it appears here.</span>
+              </div>
             ) : (
               <ul className="mt-3 space-y-2">
                 {tickets.slice(0, 3).map((ticket) => (
