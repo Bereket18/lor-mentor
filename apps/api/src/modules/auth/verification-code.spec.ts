@@ -42,9 +42,11 @@ describe('generateVerificationCode', () => {
       expect(code).toMatch(/^\d{6}$/);
     }
 
-    // The same fact from the other end: some draw produced a value small enough
-    // to need padding at all.
-    expect(samples.some((code) => Number(code) < 1000)).toBe(true);
+    // `padded` is already the proof that padding runs: a code beginning with
+    // "0" is exactly a draw below 100000, which needs a leading zero to reach
+    // six digits. (An earlier version also asserted that some draw was below
+    // 1000. With 3000 samples that is false about 5% of the time, so it made
+    // the suite flaky without proving anything the check above does not.)
   });
 
   it('is not a fixed or cycling value', () => {
