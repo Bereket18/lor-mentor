@@ -11,6 +11,8 @@ import {
   CODE_IP_PER_TEN_MINUTES,
   CONFIRM_BROWSER_PER_TEN_MINUTES,
   CONFIRM_IP_PER_TEN_MINUTES,
+  METHODS_CACHE_CONTROL,
+  METHODS_IP_PER_MINUTE,
   PUBLIC_READ_IP_PER_MINUTE,
   START_IP_PER_HOUR,
   START_IP_PER_MINUTE,
@@ -43,6 +45,10 @@ function harness(values: Record<string, string> = {}) {
   } as unknown as AuthRateLimitService;
   const service = {
     grantStatus: jest.fn().mockResolvedValue({ status: 'none' }),
+    methodFlags: jest.fn().mockResolvedValue({
+      googleEnabled: false,
+      emailLinkEnabled: true,
+    }),
     startEmail: jest.fn().mockResolvedValue({
       result: {
         message: 'If this address can use email sign-in, you will receive a link.',
@@ -168,6 +174,28 @@ describe('PasswordlessController CSRF bootstrap', () => {
     for (const call of cookie.mock.calls) {
       expect(call[2]).toEqual(expect.objectContaining({ secure: true, path: '/' }));
     }
+  });
+});
+
+describe('PasswordlessController method flags', () => {
+  it('uses the raised public budget and caches the flags for a minute', async () => {
+    const { controller, res, limits, setHeader, service } = harness();
+
+    const flags = await controller.methods(requestWith(), res);
+
+    expect(limits.enforceRequest as jest.Mock).toHaveBeenCalledWith(
+      expect.anything(),
+      'methods',
+      { ip: { limit: METHODS_IP_PER_MINUTE, windowMs: WINDOW_MINUTE_MS } },
+    );
+    expect(setHeader).toHaveBeenCalledWith(
+      'Cache-Control',
+      METHODS_CACHE_CONTROL,
+    );
+    expect(flags).toEqual({ googleEnabled: false, emailLinkEnabled: true });
+    expect(
+      (service as unknown as { methodFlags: jest.Mock }).methodFlags,
+    ).toHaveBeenCalledTimes(1);
   });
 });
 

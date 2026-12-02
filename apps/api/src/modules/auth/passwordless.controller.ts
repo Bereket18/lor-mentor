@@ -62,6 +62,8 @@ import {
   ENROLLMENT_TTL_MS,
   GOOGLE_CALLBACK_IP_PER_TEN_MINUTES,
   GOOGLE_START_IP_PER_MINUTE,
+  METHODS_CACHE_CONTROL,
+  METHODS_IP_PER_MINUTE,
   PROFILE_GRANT_PER_TEN_MINUTES,
   PROFILE_IP_PER_TEN_MINUTES,
   PUBLIC_READ_IP_PER_MINUTE,
@@ -118,10 +120,14 @@ export class PasswordlessController {
 
   /** Effective method flags. Public and never account-dependent. */
   @Get('methods')
-  async methods(@Req() req: Request) {
+  async methods(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     await this.limits.enforceRequest(req, 'methods', {
-      ip: { limit: PUBLIC_READ_IP_PER_MINUTE, windowMs: WINDOW_MINUTE_MS },
+      ip: { limit: METHODS_IP_PER_MINUTE, windowMs: WINDOW_MINUTE_MS },
     });
+    // Public, account-independent, and slower-moving than a minute: let the
+    // browser and any shared cache reuse it so a campus NAT cannot spend its
+    // per-IP budget on every page load.
+    res.setHeader('Cache-Control', METHODS_CACHE_CONTROL);
     return this.service.methodFlags();
   }
 

@@ -2,6 +2,7 @@ import { HttpException, ServiceUnavailableException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
 import { AuthRateLimitService, type RateRule } from './auth-rate-limit.service';
+import { METHODS_IP_PER_MINUTE } from './auth-policy';
 
 const SECRET = 'r'.repeat(48);
 const CSRF_COOKIE = 'auth_cs_';
@@ -233,5 +234,21 @@ describe('AuthRateLimitService', () => {
 
     const keys = fake.calls.map((call) => call.key).join('\n');
     expect(keys).not.toContain(token);
+  });
+});
+
+describe('GET /auth/methods budget', () => {
+  it('admits 200 concurrent reads from one IP without a 429', async () => {
+    const fake = new FakeRedis();
+    const service = serviceFor(fake);
+    const req = requestFor();
+
+    const calls = Array.from({ length: 200 }, () =>
+      service.enforceRequest(req, 'methods', {
+        ip: { limit: METHODS_IP_PER_MINUTE, windowMs: 60_000 },
+      }),
+    );
+
+    await expect(Promise.all(calls)).resolves.toHaveLength(200);
   });
 });

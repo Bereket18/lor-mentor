@@ -112,7 +112,7 @@ export default function LoginPage() {
   // ── Passwordless state ──
   // The flag is read from the API, not baked into the bundle: a disabled method
   // must not render an entry point that the server will refuse.
-  const [emailEnabled, setEmailEnabled] = useState(false);
+  const [emailEnabled, setEmailEnabled] = useState(true);
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [mode, setMode] = useState<"password" | "email">("password");
   const [email, setEmail] = useState("");
@@ -144,9 +144,10 @@ export default function LoginPage() {
         }
       })
       .catch(() => {
-        // The password form must keep working if the flag endpoint is down.
+        // Fail open: the email form must keep working if the flag endpoint is
+        // down, so only an explicit `emailLinkEnabled: false` hides it. Google
+        // stays hidden because it cannot work without the API anyway.
         if (active) {
-          setEmailEnabled(false);
           setGoogleEnabled(false);
         }
       });

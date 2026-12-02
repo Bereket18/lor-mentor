@@ -78,6 +78,18 @@ export const GOOGLE_CALLBACK_IP_PER_TEN_MINUTES = 60;
 export const PUBLIC_READ_IP_PER_MINUTE = 60;
 
 /**
+ * The method-flags read (`GET /auth/methods`) is fetched on every sign-in page
+ * load and is the one public read a whole campus NAT shares. 600/IP/minute is
+ * a flood backstop only: the answer is public, account-independent and cached
+ * for a minute, so a lecture hall reloading together does not trip it.
+ */
+export const METHODS_IP_PER_MINUTE = 600;
+
+/** Cache-Control for `GET /auth/methods`, which no user data depends on. */
+export const METHODS_CACHE_CONTROL =
+  'public, max-age=60, stale-while-revalidate';
+
+/**
  * How long a browser accounting id lives. Long enough that a returning user
  * keeps one bucket, short enough to bound the cookie. It carries no authority.
  */
