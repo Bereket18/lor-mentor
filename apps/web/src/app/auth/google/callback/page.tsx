@@ -6,12 +6,39 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { useAuth } from "@/hooks/use-auth";
+import { currentInAppBrowser, inAppBrowserGuidance } from "@/lib/in-app-browser";
 import {
   authErrorMessage,
   completeGoogleSignIn,
+  GOOGLE_LINK_MARKER,
 } from "@/lib/auth-passwordless";
 
 type Phase = "working" | "error";
+
+/**
+ * Calm, specific copy for the `error` values Google returns to the callback.
+ *
+ * `access_denied` is a person deciding not to continue, and
+ * `disallowed_useragent` is Google refusing the app's built-in browser — both
+ * are ordinary, fixable situations, so neither is worded like a failure. Any
+ * other value falls back to the generic message rather than echoing Google's
+ * raw text.
+ */
+function refusalMessage(refused: string, hasCodeAndState: boolean): string {
+  if (refused === "access_denied") {
+    return "No problem — you chose not to continue with Google. You can sign in another way, or try Google again from the sign-in page.";
+  }
+  if (refused === "disallowed_useragent") {
+    return inAppBrowserGuidance(currentInAppBrowser());
+  }
+  if (refused) {
+    return "Google sign-in was cancelled or refused. Start again from the sign-in page.";
+  }
+  if (!hasCodeAndState) {
+    return "This sign-in link is incomplete. Start again from the sign-in page.";
+  }
+  return "We couldn't complete Google sign-in. Start again from the sign-in page.";
+}
 
 /**
  * The page Google redirects to after the consent screen.
@@ -31,14 +58,30 @@ export default function GoogleCallbackPage() {
   const router = useRouter();
   const { checkAuth } = useAuth();
   const started = useRef(false);
+  const linkFlow = useRef(false);
   const [phase, setPhase] = useState<Phase>("working");
   const [error, setError] = useState("");
+  // A link flow starts from the profile, which leaves this marker so the
+  // callback can use "connect" wording instead of "sign in". It is a display
+  // hint only: the API decides what the callback actually does from the state.
+  const [linking, setLinking] = useState(false);
 
   useEffect(() => {
     // React Strict Mode runs effects twice in development. The authorization
     // code is single-use, so the second run must never re-POST it.
     if (started.current) return;
     started.current = true;
+
+    const isLinkFlow =
+      window.sessionStorage.getItem(GOOGLE_LINK_MARKER) === "1";
+    window.sessionStorage.removeItem(GOOGLE_LINK_MARKER);
+    if (isLinkFlow) {
+      linkFlow.current = true;
+      // One-time read of a browser-only store; this is exactly the "sync with an
+      // external system" case, not a render cascade.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setLinking(true);
+    }
 
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code") ?? "";
@@ -55,11 +98,7 @@ export default function GoogleCallbackPage() {
       // An async function's microtask: the read above is synchronization with
       // the browser, not derived React state.
       void Promise.resolve().then(() => {
-        setError(
-          refused
-            ? "Google sign-in was cancelled or refused. Start again from the sign-in page."
-            : "This sign-in link is incomplete. Start again from the sign-in page.",
-        );
+        setError(refusalMessage(refused, Boolean(code && state)));
         setPhase("error");
       });
       return;
@@ -78,7 +117,9 @@ export default function GoogleCallbackPage() {
         setError(
           authErrorMessage(
             err,
-            "We couldn't complete Google sign-in. Start again from the sign-in page.",
+            linkFlow.current
+              ? "We couldn't connect Google. Start again from your profile."
+              : "We couldn't complete Google sign-in. Start again from the sign-in page.",
           ),
         );
         setPhase("error");
@@ -89,10 +130,18 @@ export default function GoogleCallbackPage() {
   return (
     <AuthShell
       title={
-        phase === "error" ? "Google sign-in didn't complete" : "Signing you in"
+        phase === "error"
+          ? linking
+            ? "Google didn't connect"
+            : "Google sign-in didn't complete"
+          : linking
+            ? "Connecting your Google account"
+            : "Signing you in"
       }
       subtitle={
-        phase === "working" ? "Finishing the secure hand-off from Google." : undefined
+        phase === "working"
+          ? "Finishing the secure hand-off from Google."
+          : undefined
       }
     >
       {phase === "working" && (
@@ -116,14 +165,14 @@ export default function GoogleCallbackPage() {
             {error}
           </div>
           <Link
-            href="/login"
+            href={linking ? "/profile" : "/login"}
             className="flex items-center justify-center gap-2 w-full py-3 rounded-2xl text-sm font-semibold text-white"
             style={{
               background:
                 "linear-gradient(135deg, #0F6B6B 0%, #147878 40%, #1A9494 70%, #2DD4BF 100%)",
             }}
           >
-            Back to sign in
+            {linking ? "Back to profile" : "Back to sign in"}
             <ArrowRight className="h-4 w-4" />
           </Link>
         </div>

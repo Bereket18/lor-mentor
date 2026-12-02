@@ -43,6 +43,54 @@ export const GOOGLE_OIDC_SCOPES = ['openid', 'email', 'profile'];
 /** A token whose `iat` is further in the future than this is rejected. */
 export const GOOGLE_MAX_IAT_SKEW_MS = 5 * 60 * 1000;
 
+/**
+ * Normalise a configured allowed domain: trim, lowercase and drop a leading
+ * `@` so `@college.edu` and `college.edu` are equivalent. Empty means "no
+ * restriction".
+ */
+export function normalizeAllowedDomain(
+  value: string | null | undefined,
+): string | null {
+  const trimmed = (value ?? '').trim().toLowerCase().replace(/^@/, '');
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * True for a failure that is the provider's or the network's, not the caller's.
+ *
+ * A 5xx from Google, a timeout or a dropped connection can be retried and says
+ * nothing about the authorization code; an invalid code or a rejected token is
+ * a 4xx (or carries no response) and must stay a hard failure. Keeping the two
+ * apart is what lets the callback answer "try again" instead of "bad sign-in".
+ */
+export function isProviderFailure(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as {
+    code?: unknown;
+    response?: { status?: unknown };
+  };
+  const status = candidate.response?.status;
+  if (typeof status === 'number' && status >= 500) return true;
+  if (typeof candidate.code === 'string') {
+    return [
+      'ETIMEDOUT',
+      'ECONNRESET',
+      'ECONNREFUSED',
+      'ENOTFOUND',
+      'EAI_AGAIN',
+      'EPIPE',
+      'UND_ERR_CONNECT_TIMEOUT',
+      'UND_ERR_HEADERS_TIMEOUT',
+      'UND_ERR_SOCKET',
+    ].includes(candidate.code);
+  }
+  return false;
+}
+
+/** Static, token-free copy for a retryable provider outage. */
+export const GOOGLE_PROVIDER_UNAVAILABLE_MESSAGE =
+  'Google sign-in is not available right now. Please try again in a moment.';
+
 export interface GoogleAuthorizationRequest {
   clientId: string;
   redirectUri: string;
@@ -79,6 +127,7 @@ export function assertGoogleIdentity(
   payload: TokenPayload | undefined,
   expectedNonce: string,
   now: Date = new Date(),
+  allowedDomain: string | null = null,
 ): GoogleVerifiedIdentity {
   if (!payload) {
     throw new GoogleIdentityError('id token has no payload');
@@ -104,7 +153,26 @@ export function assertGoogleIdentity(
   ) {
     throw new GoogleIdentityError('id token issued-at is in the future');
   }
-  return { subject: payload.sub, email: normalizeEmail(rawEmail) };
+
+  const email = normalizeEmail(rawEmail);
+  const domain = normalizeAllowedDomain(allowedDomain);
+  if (domain) {
+    // Restrict on the verified address, which every account has. The optional
+    // `hd` claim is only present on Google Workspace accounts, so it is checked
+    // as well when present but is not required.
+    const emailDomain = email.slice(email.lastIndexOf('@') + 1);
+    if (emailDomain !== domain) {
+      throw new GoogleIdentityError(
+        'id token email is outside the allowed domain',
+      );
+    }
+    const hostedDomain =
+      typeof payload.hd === 'string' ? payload.hd.trim().toLowerCase() : '';
+    if (hostedDomain && hostedDomain !== domain) {
+      throw new GoogleIdentityError('id token hosted domain mismatch');
+    }
+  }
+  return { subject: payload.sub, email };
 }
 
 /**
@@ -125,6 +193,10 @@ export function buildGoogleAuthorizationUrl(
     code_challenge: request.codeChallenge,
     code_challenge_method: CodeChallengeMethod.S256,
     access_type: 'online',
+    // Always show the account chooser. Without it a browser already signed in
+    // to one Google account is signed straight in as that account, which on a
+    // shared machine lets the previous person stay signed in by accident.
+    prompt: 'select_account',
   });
   return `${GOOGLE_AUTHORIZATION_ENDPOINT}?${params.toString()}`;
 }
@@ -155,6 +227,13 @@ export class GoogleOidcClient {
       );
     }
     return value;
+  }
+
+  /** Configured domain restriction, or null when every verified account is allowed. */
+  private allowedDomain(): string | null {
+    return normalizeAllowedDomain(
+      this.config.get<string>('AUTH_GOOGLE_ALLOWED_DOMAIN'),
+    );
   }
 
   /**
@@ -213,7 +292,15 @@ export class GoogleOidcClient {
         redirect_uri: this.redirectUri(),
       });
       idToken = tokens.id_token ?? undefined;
-    } catch {
+    } catch (error) {
+      if (isProviderFailure(error)) {
+        // The provider or the network, not the code: retryable, and says
+        // nothing about whether the code was good.
+        this.logger.warn('google_code_exchange_provider_unavailable');
+        throw new ServiceUnavailableException(
+          GOOGLE_PROVIDER_UNAVAILABLE_MESSAGE,
+        );
+      }
       // Static message only: a library error must not leak token material.
       this.logger.warn('google_code_exchange_failed');
       throw new GoogleIdentityError('code exchange failed');
@@ -242,11 +329,23 @@ export class GoogleOidcClient {
         audience,
       });
       payload = ticket.getPayload();
-    } catch {
+    } catch (error) {
+      if (isProviderFailure(error)) {
+        // Fetching the signing keys failed; the token was never judged.
+        this.logger.warn('google_jwks_provider_unavailable');
+        throw new ServiceUnavailableException(
+          GOOGLE_PROVIDER_UNAVAILABLE_MESSAGE,
+        );
+      }
       // Static message only: the rejected token is never logged.
       this.logger.warn('google_id_token_rejected');
       throw new GoogleIdentityError('id token verification failed');
     }
-    return assertGoogleIdentity(payload, input.expectedNonce);
+    return assertGoogleIdentity(
+      payload,
+      input.expectedNonce,
+      new Date(),
+      this.allowedDomain(),
+    );
   }
 }

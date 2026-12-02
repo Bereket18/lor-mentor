@@ -211,6 +211,7 @@ model User {
   supportInternalNotes SupportInternalNote[] @relation("SupportInternalNoteAuthor")
   authChallenges   AuthChallenge[]
   authIdentities   AuthIdentity[]
+  oauthTransactions AuthOAuthTransaction[]
   enrollmentGrants EnrollmentGrant[]
 
   @@index([email])
@@ -351,8 +352,10 @@ model EnrollmentGrant {
 // Google-only for now: non-Google providers are an explicit non-goal, so no
 // provider column is carried speculatively.
 //
-// Nothing about the caller is verified at start, so no email, subject or user
-// reference is stored. Two values are sealed under AUTH_TRANSIENT_ENCRYPTION_KEY:
+// Nothing about the caller is verified at start, so no email or subject is
+// stored. `userId` is set only when a signed-in user starts a *link* flow; it
+// is null for a normal sign-in and is what makes the callback link rather than
+// sign in. Two values are sealed under AUTH_TRANSIENT_ENCRYPTION_KEY:
 //   - encryptedVerifier is the S256 PKCE code verifier.
 //   - encryptedNonce is the OIDC nonce compared against the ID token's claim.
 // The handle (`id`) doubles as the OAuth `state`: 256 random bits, the
@@ -360,6 +363,8 @@ model EnrollmentGrant {
 // encrypted because it round-trips through the browser by design.
 model AuthOAuthTransaction {
   id                String    @id
+  // Set only for a link flow; null for a sign-in.
+  userId            String?
   browserNonceHash  String
   encryptedVerifier String
   encryptedNonce    String
@@ -369,8 +374,11 @@ model AuthOAuthTransaction {
   consumedAt        DateTime?
   createdAt         DateTime  @default(now())
 
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   // Supports the expiry sweep without a sequential scan.
   @@index([expiresAt])
+  @@index([userId])
 }
 
 // ─── SUBSCRIPTIONS ────────────────────────────

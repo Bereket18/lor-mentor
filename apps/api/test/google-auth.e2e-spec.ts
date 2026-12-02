@@ -1,11 +1,18 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import {
+  INestApplication,
+  ServiceUnavailableException,
+  ValidationPipe,
+  type ExecutionContext,
+} from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { JwtModule, JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { ThrottlerModule, ThrottlerStorageService } from '@nestjs/throttler';
 import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AuthCsrfGuard } from '../src/common/guards/auth-csrf.guard';
+import { JwtAuthGuard } from '../src/common/guards/jwt-auth.guard';
 import { isDisposableDatabaseUrl } from '../src/common/utils/disposable-database';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { AuthMailService } from '../src/modules/auth/auth-mail.service';
@@ -17,7 +24,10 @@ import {
   buildGoogleAuthorizationUrl,
 } from '../src/modules/auth/google-oidc.client';
 import type { GoogleVerifiedIdentity } from '../src/modules/auth/google-oidc.client';
-import { PROOF_FAILED_MESSAGE } from '../src/modules/auth/auth-policy';
+import {
+  GOOGLE_EMAIL_CONFLICT_MESSAGE,
+  PROOF_FAILED_MESSAGE,
+} from '../src/modules/auth/auth-policy';
 import { GoogleAuthService } from '../src/modules/auth/google-auth.service';
 import { GoogleOidcClient } from '../src/modules/auth/google-oidc.client';
 import { PasswordlessAuthService } from '../src/modules/auth/passwordless.service';
@@ -67,6 +77,7 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
     'AUTH_RATE_KEY_SECRET',
     'GOOGLE_CLIENT_ID',
     'GOOGLE_CLIENT_SECRET',
+    'JWT_ACCESS_SECRET',
     'WEB_PUBLIC_URL',
   ] as const;
   const savedEnv: Record<string, string | undefined> = {};
@@ -79,6 +90,8 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
     let nextIdentity: GoogleVerifiedIdentity | null = null;
     /** Set to make the code exchange itself fail. */
     let exchangeFails = false;
+    /** Set to make the provider unreachable, as a real outage looks. */
+    let providerOutage = false;
     /** The last authorization request the service built. */
     let lastAuthorization: {
       state: string;
@@ -94,11 +107,35 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       linked: `google-linked-${suffix}@example.test`,
       conflict: `google-conflict-${suffix}@example.test`,
       admin: `google-admin-${suffix}@example.test`,
+      reviewer: `google-reviewer-${suffix}@example.test`,
+      linkTarget: `google-link-${suffix}@example.test`,
+      noPassword: `google-nopass-${suffix}@example.test`,
     };
     const userIds: string[] = [];
     let adminId = '';
+    let reviewerId = '';
+    let linkTargetId = '';
+    let noPasswordId = '';
     let departmentId = '';
     let academicYearId = '';
+
+    /**
+     * The account the stubbed JwtAuthGuard reports for a request. The real
+     * guard is replaced because this module boots only the auth controller;
+     * every session rule the link flow relies on is still exercised by
+     * GoogleAuthService against a real signed token.
+     */
+    let sessionUser: { id: string; email: string; role: string } | null = null;
+    const jwtGuard = {
+      canActivate: (context: ExecutionContext) => {
+        const req = context.switchToHttp().getRequest<{
+          user?: { id: string; email: string; role: string };
+        }>();
+        if (!sessionUser) return false;
+        req.user = sessionUser;
+        return true;
+      },
+    };
 
     const oidc = {
       authorizationUrl: jest.fn(
@@ -112,6 +149,13 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
         },
       ),
       exchangeCode: jest.fn(async () => {
+        if (providerOutage) {
+          // What the real client throws when Google is unreachable: a retryable
+          // 503, never the uniform "we couldn't complete" failure.
+          throw new ServiceUnavailableException(
+            'Google sign-in is temporarily unavailable. Please try again in a moment.',
+          );
+        }
         if (exchangeFails) {
           throw new GoogleIdentityError('code exchange failed');
         }
@@ -147,11 +191,13 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       process.env.AUTH_RATE_KEY_SECRET = 'r'.repeat(48);
       process.env.GOOGLE_CLIENT_ID = CLIENT_ID;
       process.env.GOOGLE_CLIENT_SECRET = 'test-client-secret';
+      process.env.JWT_ACCESS_SECRET = 'a'.repeat(48);
       process.env.WEB_PUBLIC_URL = ORIGIN;
 
       const moduleRef = await Test.createTestingModule({
         imports: [
           ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
+          JwtModule.register({}),
           ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
         ],
         controllers: [PasswordlessController],
@@ -188,22 +234,21 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
           {
             provide: AuthService,
             useValue: {
-              issueSession: jest.fn(
-                async (userId: string, method: string) => {
-                  issuedSessions.push({ userId, method });
-                  return {
-                    accessToken: `access-${userId}`,
-                    refreshToken: `refresh-${userId}`,
-                  };
-                },
-              ),
-              revokePresentedRefreshToken: jest
-                .fn()
-                .mockResolvedValue(false),
+              issueSession: jest.fn(async (userId: string, method: string) => {
+                issuedSessions.push({ userId, method });
+                return {
+                  accessToken: `access-${userId}`,
+                  refreshToken: `refresh-${userId}`,
+                };
+              }),
+              revokePresentedRefreshToken: jest.fn().mockResolvedValue(false),
             },
           },
         ],
-      }).compile();
+      })
+        .overrideGuard(JwtAuthGuard)
+        .useValue(jwtGuard)
+        .compile();
 
       app = moduleRef.createNestApplication({ rawBody: true });
       prisma = app.get(PrismaService);
@@ -282,6 +327,58 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       });
       userIds.push(admin.id);
       adminId = admin.id;
+
+      const reviewer = await prisma.user.create({
+        data: {
+          email: emails.reviewer,
+          passwordHash: 'not-a-real-hash',
+          fullName: 'Google Reviewer',
+          role: 'TEACHER',
+          isActive: true,
+          isEmailVerified: true,
+          isAnatomyReviewer: true,
+          authIdentities: {
+            create: {
+              provider: 'GOOGLE',
+              subject: `subject-reviewer-${suffix}`,
+            },
+          },
+        },
+        select: { id: true },
+      });
+      userIds.push(reviewer.id);
+      reviewerId = reviewer.id;
+
+      const linkTarget = await prisma.user.create({
+        data: {
+          email: emails.linkTarget,
+          passwordHash: 'not-a-real-hash',
+          fullName: 'Link Target',
+          role: 'STUDENT',
+          isActive: true,
+          isEmailVerified: true,
+          profileCompletedAt: new Date(),
+        },
+        select: { id: true },
+      });
+      userIds.push(linkTarget.id);
+      linkTargetId = linkTarget.id;
+
+      const noPassword = await prisma.user.create({
+        data: {
+          email: emails.noPassword,
+          passwordHash: 'not-a-real-hash',
+          fullName: 'Google Only',
+          role: 'STUDENT',
+          isActive: true,
+          isEmailVerified: true,
+          passwordLoginEnabled: false,
+          profileCompletedAt: new Date(),
+        },
+        select: { id: true },
+      });
+      userIds.push(noPassword.id);
+      noPasswordId = noPassword.id;
     });
 
     afterAll(async () => {
@@ -324,9 +421,7 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
     }
 
     /** Fetch a CSRF token the way the web app does. */
-    async function csrf(
-      agent: ReturnType<typeof browser>,
-    ): Promise<string> {
+    async function csrf(agent: ReturnType<typeof browser>): Promise<string> {
       const res = await agent
         .get('/api/v1/auth/csrf')
         .set('Origin', ORIGIN)
@@ -382,11 +477,15 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       );
       expect(location.searchParams.get('scope')).toBe('openid email profile');
       expect(location.searchParams.get('code_challenge_method')).toBe('S256');
-      expect(location.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(location.searchParams.get('code_challenge')).toMatch(
+        /^[A-Za-z0-9_-]{43}$/,
+      );
       expect(location.searchParams.get('state')).toBe(lastAuthorization?.state);
       expect(location.searchParams.get('nonce')).toBe(lastAuthorization?.nonce);
 
-      const cookies = (res.headers['set-cookie'] as unknown as string[]).join(';');
+      const cookies = (res.headers['set-cookie'] as unknown as string[]).join(
+        ';',
+      );
       expect(cookies).toContain('auth_go_=');
       expect(cookies.toLowerCase()).toContain('httponly');
 
@@ -493,6 +592,14 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
         (entry) => entry.userId === userIds[0],
       );
       expect(session?.method).toBe('GOOGLE');
+
+      const audit = await prisma.auditLog.findFirst({
+        where: {
+          action: 'AUTH_PASSWORDLESS_LOGIN_SUCCEEDED',
+          actorId: userIds[0],
+        },
+      });
+      expect(audit?.meta).toMatchObject({ method: 'GOOGLE' });
     });
 
     it('refuses a callback replayed with the same state', async () => {
@@ -535,8 +642,12 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       const { state, agent } = await start();
 
       const res = await callback(agent, state);
-      expect(res.status).toBe(400);
-      expect(res.body).toMatchObject({ message: PROOF_FAILED_MESSAGE });
+      // Deliberately distinguishable: Google has verified that the caller
+      // controls the address, so the only useful answer is the next step.
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({
+        message: GOOGLE_EMAIL_CONFLICT_MESSAGE,
+      });
       const users = await prisma.user.findMany({
         where: { email: emails.conflict },
       });
@@ -580,6 +691,25 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       ).not.toBeNull();
     });
 
+    it('refuses an anatomy reviewer with a linked Google identity', async () => {
+      nextIdentity = {
+        subject: `subject-reviewer-${suffix}`,
+        email: emails.reviewer,
+      };
+      const { state, agent } = await start();
+
+      const res = await callback(agent, state);
+      expect(res.status).toBe(400);
+      expect(
+        await prisma.auditLog.findFirst({
+          where: {
+            action: 'AUTH_PASSWORDLESS_REVIEWER_REFUSED',
+            actorId: reviewerId,
+          },
+        }),
+      ).not.toBeNull();
+    });
+
     it('returns the uniform failure when the code exchange is rejected', async () => {
       nextIdentity = {
         subject: `subject-new-${suffix}`,
@@ -594,6 +724,24 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       expect(res.body).toMatchObject({ message: PROOF_FAILED_MESSAGE });
     });
 
+    it('answers a provider outage with a retryable 503, not a failed sign-in', async () => {
+      nextIdentity = {
+        subject: `subject-new-${suffix}`,
+        email: emails.newcomer,
+      };
+      providerOutage = true;
+      const before = issuedSessions.length;
+      const { state, agent } = await start();
+
+      const res = await callback(agent, state);
+      providerOutage = false;
+
+      expect(res.status).toBe(503);
+      expect(JSON.stringify(res.body)).toMatch(/try again/i);
+      // No session, and nothing is reported as a successful sign-in.
+      expect(issuedSessions).toHaveLength(before);
+    });
+
     it('refuses a callback with no binding cookie', async () => {
       const { state } = await start();
       const stripped = browser();
@@ -606,6 +754,172 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
         .send({ code: 'fake-code', state });
 
       expect(res.status).toBe(400);
+    });
+
+    describe('linking Google from a signed-in account', () => {
+      afterEach(() => {
+        sessionUser = null;
+      });
+
+      /** A real access token for the account the guard will report. */
+      async function accessTokenFor(userId: string): Promise<string> {
+        return app
+          .get(JwtService)
+          .signAsync(
+            { sub: userId, email: emails.linkTarget, role: 'STUDENT', ver: 0 },
+            { secret: process.env.JWT_ACCESS_SECRET },
+          );
+      }
+
+      /** Put the session cookie in the same jar as the OAuth binding cookie. */
+      function attachSession(
+        agent: ReturnType<typeof browser>,
+        token: string,
+      ): void {
+        (
+          agent as unknown as {
+            jar: { setCookie: (cookie: string) => void };
+          }
+        ).jar.setCookie(`access_token=${token}; Path=/`);
+      }
+
+      async function startLink(
+        agent: ReturnType<typeof browser>,
+        csrfToken: string,
+      ): Promise<string> {
+        const res = await agent
+          .post('/api/v1/auth/google/link/start')
+          .set('Origin', ORIGIN)
+          .set('x-auth-csrf', csrfToken)
+          .send({})
+          .expect(200);
+        const location = new URL(
+          (res.body as { authorizationUrl: string }).authorizationUrl,
+        );
+        return location.searchParams.get('state') ?? '';
+      }
+
+      it('binds the link transaction to the signed-in account', async () => {
+        sessionUser = {
+          id: linkTargetId,
+          email: emails.linkTarget,
+          role: 'STUDENT',
+        };
+        const agent = browser();
+        const token = await csrf(agent);
+
+        const state = await startLink(agent, token);
+
+        const row = await prisma.authOAuthTransaction.findUnique({
+          where: { id: state },
+        });
+        expect(row?.userId).toBe(linkTargetId);
+        expect(row?.returnPath).toBeNull();
+      });
+
+      it('links the verified Google account instead of issuing a session', async () => {
+        sessionUser = {
+          id: linkTargetId,
+          email: emails.linkTarget,
+          role: 'STUDENT',
+        };
+        const agent = browser();
+        const token = await csrf(agent);
+        attachSession(agent, await accessTokenFor(linkTargetId));
+        const state = await startLink(agent, token);
+        nextIdentity = {
+          subject: `subject-link-${suffix}`,
+          email: emails.linkTarget,
+        };
+
+        const res = await callback(agent, state);
+
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({
+          next: 'linked',
+          redirectTo: '/profile',
+          provider: 'GOOGLE',
+        });
+        const identity = await prisma.authIdentity.findFirst({
+          where: { userId: linkTargetId, provider: 'GOOGLE' },
+        });
+        expect(identity?.subject).toBe(`subject-link-${suffix}`);
+        expect(
+          await prisma.auditLog.findFirst({
+            where: {
+              action: 'AUTH_GOOGLE_IDENTITY_LINKED',
+              actorId: linkTargetId,
+            },
+          }),
+        ).not.toBeNull();
+        // No session was issued by the link.
+        expect(
+          issuedSessions.some((entry) => entry.userId === linkTargetId),
+        ).toBe(false);
+      });
+
+      it('unlinks Google and audits it when a password still works', async () => {
+        sessionUser = {
+          id: linkTargetId,
+          email: emails.linkTarget,
+          role: 'STUDENT',
+        };
+        const agent = browser();
+        const token = await csrf(agent);
+
+        const res = await agent
+          .delete('/api/v1/auth/google/link')
+          .set('Origin', ORIGIN)
+          .set('x-auth-csrf', token)
+          .send({})
+          .expect(200);
+
+        expect(res.body).toEqual({ unlinked: true });
+        expect(
+          await prisma.authIdentity.findFirst({
+            where: { userId: linkTargetId, provider: 'GOOGLE' },
+          }),
+        ).toBeNull();
+        expect(
+          await prisma.auditLog.findFirst({
+            where: {
+              action: 'AUTH_GOOGLE_IDENTITY_UNLINKED',
+              actorId: linkTargetId,
+            },
+          }),
+        ).not.toBeNull();
+      });
+
+      it('refuses to unlink the only way into a passwordless account', async () => {
+        // Give the passwordless account a Google identity to remove.
+        await prisma.authIdentity.create({
+          data: {
+            userId: noPasswordId,
+            provider: 'GOOGLE',
+            subject: `subject-nopass-${suffix}`,
+          },
+        });
+        sessionUser = {
+          id: noPasswordId,
+          email: emails.noPassword,
+          role: 'STUDENT',
+        };
+        const agent = browser();
+        const token = await csrf(agent);
+
+        const res = await agent
+          .delete('/api/v1/auth/google/link')
+          .set('Origin', ORIGIN)
+          .set('x-auth-csrf', token)
+          .send({});
+
+        expect(res.status).toBe(409);
+        expect(
+          await prisma.authIdentity.findFirst({
+            where: { userId: noPasswordId, provider: 'GOOGLE' },
+          }),
+        ).not.toBeNull();
+      });
     });
   });
 }

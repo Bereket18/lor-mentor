@@ -7,9 +7,12 @@ import {
   Building2, GraduationCap, CreditCard, BookOpen, ArrowRight, Layers,
   Download, ExternalLink, CircleHelp,
   KeyRound,
+  Link2,
+  Unlink,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import api from "@/lib/api";
+import { authErrorMessage, GOOGLE_LINK_MARKER, getAuthMethods, startGoogleLink, unlinkGoogle } from "@/lib/auth-passwordless";
 import { formatDisplayDate } from "@/lib/dates";
 import { chapaReceiptUrl } from "@/lib/chapa-receipt";
 import { newPaymentTicketHref, shouldOfferPaymentSupport } from "@/lib/support";
@@ -96,6 +99,13 @@ export default function ProfilePage() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [changingPassword, setChangingPassword] = useState(false);
+  const [linkingGoogle, setLinkingGoogle] = useState(false);
+  const [confirmUnlink, setConfirmUnlink] = useState(false);
+  const [unlinkingGoogle, setUnlinkingGoogle] = useState(false);
+  // Whether the API has Google sign-in switched on. The row is shown when it is
+  // on, and also when an identity is already linked so it can be disconnected
+  // after the deployer turns the method off.
+  const [googleEnabled, setGoogleEnabled] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -107,6 +117,11 @@ export default function ProfilePage() {
       })
       .catch(() => active && setProfile(null))
       .finally(() => active && setLoading(false));
+    // A separate, non-blocking read: a failure here only hides the connect
+    // action, it never stops the profile from rendering.
+    getAuthMethods()
+      .then((methods) => active && setGoogleEnabled(methods.googleEnabled))
+      .catch(() => undefined);
     return () => { active = false; };
   }, []);
 
@@ -264,6 +279,43 @@ export default function ProfilePage() {
   const role = profile?.role ?? user?.role;
   const isStudent = role === "STUDENT";
   const isTeacher = role === "TEACHER";
+  const googleLinked = (profile?.authIdentities ?? []).some(
+    (identity) => identity.provider === "GOOGLE",
+  );
+  const canUnlinkGoogle = googleLinked && !!profile?.passwordLoginEnabled;
+
+  async function handleLinkGoogle() {
+    setLinkingGoogle(true);
+    try {
+      // A full navigation, not a fetch: the API sets the transaction's binding
+      // cookie before redirecting to Google, and that only survives a real
+      // top-level navigation.
+      const { authorizationUrl } = await startGoogleLink();
+      window.sessionStorage.setItem(GOOGLE_LINK_MARKER, "1");
+      window.location.assign(authorizationUrl);
+    } catch (err: unknown) {
+      setLinkingGoogle(false);
+      toast.error(
+        authErrorMessage(err, "Could not connect Google. Please try again."),
+      );
+    }
+  }
+
+  async function handleUnlinkGoogle() {
+    setUnlinkingGoogle(true);
+    try {
+      await unlinkGoogle();
+      setConfirmUnlink(false);
+      toast.success("Google disconnected from this account.");
+      await reloadProfile();
+    } catch (err: unknown) {
+      toast.error(
+        authErrorMessage(err, "Could not disconnect Google. Please try again."),
+      );
+    } finally {
+      setUnlinkingGoogle(false);
+    }
+  }
 
   if (loading) {
     return (
@@ -348,6 +400,134 @@ export default function ProfilePage() {
         <Row icon={CalendarDays} label="Member since" value={formatDate(profile?.createdAt)} />
       </SectionCard>
 
+      {/* -- Sign-in methods ---------------------------------- */}
+      <div className="glass-panel p-5">
+        <div className="flex items-center gap-2 mb-4">
+          <div
+            className="w-8 h-8 rounded-lg flex items-center justify-center"
+            style={{ background: "var(--teal-dim)" }}
+          >
+            <Link2 className="h-4 w-4" style={{ color: "var(--teal)" }} />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-primary">Sign-in methods</h2>
+            <p className="text-xs text-muted">The ways you can get into this account.</p>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div
+            className="flex items-center justify-between gap-3 rounded-xl px-3 py-2.5"
+            style={{ border: "1px solid var(--border-default)" }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <KeyRound className="h-4 w-4 flex-shrink-0" style={{ color: "var(--teal)" }} />
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-primary">Password</p>
+                <p className="text-[11px] text-muted">
+                  {profile?.passwordLoginEnabled
+                    ? "Set — you can sign in with your email and password."
+                    : "Not set yet — Google is the only way in right now."}
+                </p>
+              </div>
+            </div>
+            <span
+              className="flex-shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full"
+              style={statusStyle(profile?.passwordLoginEnabled ? "ACTIVE" : "PENDING")}
+            >
+              {profile?.passwordLoginEnabled ? "Ready" : "Not set"}
+            </span>
+          </div>
+
+          {(googleEnabled || googleLinked) && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl px-3 py-2.5"
+            style={{ border: "1px solid var(--border-default)" }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                className="h-4 w-4 flex-shrink-0 rounded-full text-[10px] font-bold flex items-center justify-center"
+                style={{ background: "var(--bg-elevated)", color: "var(--teal)" }}
+                aria-hidden="true"
+              >
+                G
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-primary">Google</p>
+                <p className="text-[11px] text-muted">
+                  {googleLinked
+                    ? "Connected — you can sign in with Google."
+                    : "Not connected. Link it to sign in with one tap."}
+                </p>
+              </div>
+            </div>
+
+            {confirmUnlink ? (
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <span className="text-[11px] text-muted">Disconnect Google?</span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmUnlink(false)}
+                  className="inline-flex min-h-11 items-center px-3 rounded-lg text-xs font-semibold text-secondary"
+                  style={{ border: "1px solid var(--border-default)" }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleUnlinkGoogle}
+                  disabled={unlinkingGoogle}
+                  className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg text-xs font-semibold text-white disabled:opacity-50"
+                  style={{ background: "var(--state-error, #EF4444)" }}
+                >
+                  {unlinkingGoogle ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                  {unlinkingGoogle ? "Disconnecting..." : "Disconnect"}
+                </button>
+              </div>
+            ) : googleLinked ? (
+              <button
+                type="button"
+                onClick={() => setConfirmUnlink(true)}
+                disabled={!canUnlinkGoogle}
+                title={
+                  canUnlinkGoogle
+                    ? undefined
+                    : "Set a password first so you can still sign in."
+                }
+                className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                style={{ color: "var(--state-error, #EF4444)" }}
+              >
+                <Unlink className="h-3.5 w-3.5" aria-hidden="true" />
+                Unlink
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleLinkGoogle}
+                disabled={linkingGoogle}
+                className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg text-xs font-semibold text-white transition-all disabled:opacity-50"
+                style={{ background: "linear-gradient(135deg, #0F6B6B, #147878)" }}
+              >
+                {linkingGoogle ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                {linkingGoogle ? "Opening Google..." : "Connect Google"}
+              </button>
+            )}
+          </div>
+        )}
+        </div>
+
+        {googleLinked && !profile?.passwordLoginEnabled && (
+          <p
+            role="status"
+            className="mt-3 text-[11px] leading-relaxed"
+            style={{ color: "var(--state-warning)" }}
+          >
+            Set a password before unlinking Google, so you can still sign in. Use
+            &ldquo;Forgot password&rdquo; on the sign-in page, then come back here.
+          </p>
+        )}
+      </div>
+
       <div className="glass-panel p-5">
         <div className="flex items-center gap-2 mb-4">
           <div
@@ -368,6 +548,7 @@ export default function ProfilePage() {
             onChange={(e) => setCurrentPassword(e.target.value)}
             type="password"
             placeholder="Current password"
+            aria-label="Current password"
             className="rounded-lg px-3 py-2 text-sm text-primary outline-none transition-all"
             style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-default)" }}
           />
@@ -376,6 +557,7 @@ export default function ProfilePage() {
             onChange={(e) => setNewPassword(e.target.value)}
             type="password"
             placeholder="New password"
+            aria-label="New password"
             className="rounded-lg px-3 py-2 text-sm text-primary outline-none transition-all"
             style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-default)" }}
           />
@@ -384,6 +566,7 @@ export default function ProfilePage() {
             onChange={(e) => setConfirmPassword(e.target.value)}
             type="password"
             placeholder="Confirm password"
+            aria-label="Confirm new password"
             className="rounded-lg px-3 py-2 text-sm text-primary outline-none transition-all"
             style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-default)" }}
           />

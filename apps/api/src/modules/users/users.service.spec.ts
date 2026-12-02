@@ -712,7 +712,10 @@ describe('UsersService — verification code storage guards', () => {
     deleteManyCodes.mockResolvedValue({ count: 1 });
   });
 
-  type Statement = { where: Record<string, unknown>; data?: Record<string, unknown> };
+  type Statement = {
+    where: Record<string, unknown>;
+    data?: Record<string, unknown>;
+  };
 
   function firstCall(mock: jest.Mock): Statement {
     return mock.mock.calls[0][0] as Statement;
@@ -995,5 +998,42 @@ describe('UsersService.findByEmail — exact match first, then normalised', () =
     expect(findUserByEmail).toHaveBeenNthCalledWith(2, {
       where: { email: 'abebe@x.com' },
     });
+  });
+});
+
+describe('UsersService.getFullProfile — sign-in methods', () => {
+  it('returns linked providers and the password flag, never the subject', async () => {
+    const findUnique = jest.fn().mockResolvedValue({
+      id: 'user-1',
+      authIdentities: [{ provider: 'GOOGLE', createdAt: new Date() }],
+      passwordLoginEnabled: true,
+    });
+    const prisma = {
+      user: { findUnique },
+    } as unknown as PrismaService;
+    const service = new UsersService(prisma, mail, config);
+
+    const result = await service.getFullProfile('user-1');
+
+    const select = (
+      findUnique.mock.calls[0] as [{ select: Record<string, unknown> }]
+    )[0].select;
+    expect(select.passwordLoginEnabled).toBe(true);
+    expect(select.authIdentities).toEqual({
+      select: { provider: true, createdAt: true },
+    });
+    // The Google subject is an internal key; it must not reach the browser.
+    expect(JSON.stringify(result)).not.toContain('subject');
+  });
+
+  it('reports a missing account instead of returning an empty profile', async () => {
+    const prisma = {
+      user: { findUnique: jest.fn().mockResolvedValue(null) },
+    } as unknown as PrismaService;
+    const service = new UsersService(prisma, mail, config);
+
+    await expect(service.getFullProfile('missing')).rejects.toThrow(
+      'User not found',
+    );
   });
 });

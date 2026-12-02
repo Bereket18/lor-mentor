@@ -374,6 +374,9 @@ could revoke or reconfigure it.
 4. Add the authorised redirect URI exactly:
    `https://<web-host>/auth/google/callback` (must match `GOOGLE_REDIRECT_URI`,
    or the default derived from `WEB_PUBLIC_URL`). Add the matching origin too.
+   In production the API refuses to boot when an explicit
+   `GOOGLE_REDIRECT_URI` is not exactly `WEB_PUBLIC_URL` +
+   `/auth/google/callback`; leave it blank to derive the value.
 5. Copy the client ID and client secret into `.env.production`:
 
    ```env
@@ -381,10 +384,32 @@ could revoke or reconfigure it.
    GOOGLE_CLIENT_ID=<new client id>
    GOOGLE_CLIENT_SECRET=<new client secret>
    GOOGLE_REDIRECT_URI=
+   AUTH_GOOGLE_ALLOWED_DOMAIN=
    ```
 
-6. Restart the API and complete one Google sign-in end-to-end. Then delete the
-   previous owner's OAuth client and remove their access to the project.
+6. Restart the API and complete one Google sign-in end-to-end. Then open
+   **Profile → Sign-in methods**, confirm Google shows as connected, and
+   disconnect and reconnect it once. Finally delete the previous owner's OAuth
+   client and remove their access to the project.
+
+`AUTH_GOOGLE_ALLOWED_DOMAIN` is optional. Leave it blank to accept any verified
+Google account. Set it to the college's Workspace domain — `college.edu`, with
+no `@` — to refuse every other account, including a verified personal Gmail
+address. The API rejects a malformed value at boot; the comparison itself is
+made against the verified ID token, never against what the browser typed.
+
+How accounts behave, so support can explain it:
+
+- Google identities are keyed by the Google **subject**, not the email address.
+  Editing the address on a Google account cannot re-point it to another person.
+- If an account with that address already exists, nothing is merged and no
+  session is issued. The person is told to sign in with their password or an
+  emailed code, then connect Google from **Profile → Sign-in methods**. The link
+  flow is bound to the signed-in account by its own OAuth state.
+- Administrators and anatomy reviewers remain password-only, so Google cannot
+  be linked to those accounts.
+- `prompt=select_account` is always sent, so a shared browser asks which Google
+  account to use instead of silently reusing the last one.
 
 Google sign-in also needs a ≥32-character `AUTH_TRANSIENT_ENCRYPTION_KEY`
 (§4.16): it seals the OAuth transaction (PKCE verifier and nonce). The API

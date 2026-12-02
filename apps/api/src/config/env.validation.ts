@@ -501,6 +501,41 @@ export function validateEnv(
           errors.push('GOOGLE_REDIRECT_URI must use https in production');
         }
       }
+
+      // In production the callback must be the app's own URL. Google matches
+      // the redirect URI exactly, so a value that disagrees with WEB_PUBLIC_URL
+      // would send the browser to a host the app does not serve — a failure
+      // that only shows up mid-sign-in, on the one flow that must not break.
+      if (isProd) {
+        const webPublicUrl = stringValue(config.WEB_PUBLIC_URL)
+          .trim()
+          .replace(/\/+$/, '');
+        if (webPublicUrl) {
+          const expected = `${webPublicUrl}/auth/google/callback`;
+          if (redirectUri.replace(/\/+$/, '') !== expected) {
+            errors.push(
+              `GOOGLE_REDIRECT_URI must equal ${expected} in production`,
+            );
+          }
+        }
+      }
+    }
+
+    // Optional domain restriction. The address is verified before it is
+    // checked, and the check lives in the OIDC client, but a malformed value
+    // here would silently lock everyone out, so reject it at boot.
+    const allowedDomain = stringValue(config.AUTH_GOOGLE_ALLOWED_DOMAIN)
+      .trim()
+      .replace(/^@/, '');
+    if (
+      allowedDomain &&
+      !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i.test(
+        allowedDomain,
+      )
+    ) {
+      errors.push(
+        'AUTH_GOOGLE_ALLOWED_DOMAIN must be a bare domain such as example.com',
+      );
     }
   }
 

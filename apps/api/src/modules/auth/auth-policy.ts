@@ -113,6 +113,15 @@ export const DEFAULT_TEACHER_HOME = '/teacher';
 export const PROOF_FAILED_MESSAGE =
   "We couldn't complete sign-in. Request a new email and try again.";
 
+/**
+ * The one failure that is deliberately *not* uniform: Google verified this
+ * address, so the person already controls it. Telling them an account with that
+ * address exists reveals nothing they do not already know, and it is the only
+ * way to point them at the sign-in method that will work.
+ */
+export const GOOGLE_EMAIL_CONFLICT_MESSAGE =
+  'An account already exists for this email. Sign in with your password or an email code, then link Google from your profile.';
+
 /** The single outward message for initiation and resend. */
 export const GENERIC_ISSUED_MESSAGE =
   "If this address can use email sign-in, you'll receive a link and a six-digit code. You can also create your student account this way.";

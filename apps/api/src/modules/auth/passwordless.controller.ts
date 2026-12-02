@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -15,6 +16,9 @@ import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AuthCsrfGuard } from '../../common/guards/auth-csrf.guard';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import type { RequestUser } from '../../common/types/request-user';
 import { NoStoreInterceptor } from '../../common/interceptors/no-store.interceptor';
 import {
   authCookieName,
@@ -33,6 +37,7 @@ import { AuthRateLimitService } from './auth-rate-limit.service';
 import {
   PasswordlessAuthService,
   type AuthCompletion,
+  type GoogleLinkCompletion,
 } from './passwordless.service';
 import {
   GoogleAuthService,
@@ -204,6 +209,7 @@ export class PasswordlessController {
         code: dto.code,
         state: dto.state,
         browserNonce: this.readCookies(req)[this.oauthCookie()],
+        accessToken: this.readCookies(req).access_token,
       });
       return await this.finish(req, completion, res);
     } finally {
@@ -213,6 +219,49 @@ export class PasswordlessController {
         clearedAuthCookieOptions(this.config),
       );
     }
+  }
+
+  /**
+   * Begin linking Google to the signed-in account.
+   *
+   * Authenticated and CSRF-guarded, and it returns the URL instead of
+   * redirecting: the browser has to navigate, but a cross-site page must not be
+   * able to start a link on the victim's behalf. The transaction it creates is
+   * bound to the caller for the callback to re-check.
+   */
+  @UseGuards(JwtAuthGuard, AuthCsrfGuard)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Post('google/link/start')
+  @HttpCode(HttpStatus.OK)
+  async startGoogleLink(
+    @CurrentUser() user: RequestUser,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    await this.limits.enforceRequest(req, 'google:link:start', {
+      ip: { limit: GOOGLE_START_IP_PER_MINUTE, windowMs: WINDOW_MINUTE_MS },
+    });
+    const { authorizationUrl, browserNonce } = await this.google.startLink(
+      user.id,
+    );
+    res.cookie(
+      this.oauthCookie(),
+      browserNonce,
+      authCookieOptions(this.config, OAUTH_TRANSACTION_TTL_MS),
+    );
+    return { authorizationUrl };
+  }
+
+  /**
+   * Unlink Google from the signed-in account. Refuses when it would leave the
+   * person with no way to sign in (the service decides that, from whether a
+   * usable password exists).
+   */
+  @UseGuards(JwtAuthGuard, AuthCsrfGuard)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Delete('google/link')
+  async unlinkGoogle(@CurrentUser() user: RequestUser) {
+    return this.service.unlinkGoogleIdentity(user.id);
   }
 
   @UseGuards(AuthCsrfGuard)
@@ -413,7 +462,7 @@ export class PasswordlessController {
    */
   private async finish(
     req: Request,
-    completion: AuthCompletion,
+    completion: AuthCompletion | GoogleLinkCompletion,
     res: Response,
   ) {
     // The proof has been consumed either way, so the transient cookies are
@@ -422,6 +471,17 @@ export class PasswordlessController {
       this.challengeCookie(),
       clearedAuthCookieOptions(this.config),
     );
+
+    if (completion.next === 'linked') {
+      // Linking issues no session: the person is already signed in, and the only
+      // change is on their account row.
+      res.setHeader('Cache-Control', 'no-store');
+      return {
+        next: 'linked' as const,
+        redirectTo: completion.redirectTo,
+        provider: completion.provider,
+      };
+    }
 
     if (completion.next === 'signed_in') {
       // P1-6/P1-7: end the session this browser arrived with before writing

@@ -1,12 +1,22 @@
-import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
+import type { JwtService } from '@nestjs/jwt';
 import * as crypto from 'crypto';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { AuthMethodsConfig } from './auth-methods.config';
 import type { PasswordlessAuthService } from './passwordless.service';
 import { openString, sealString } from './auth-envelope';
-import { GoogleIdentityError, type GoogleOidcClient } from './google-oidc.client';
-import { GoogleAuthService, OAUTH_TRANSACTION_TTL_MS } from './google-auth.service';
+import {
+  GoogleIdentityError,
+  type GoogleOidcClient,
+} from './google-oidc.client';
+import {
+  GoogleAuthService,
+  OAUTH_TRANSACTION_TTL_MS,
+} from './google-auth.service';
 import { PROOF_FAILED_MESSAGE, randomToken, sha256 } from './auth-policy';
 
 const KEY = 'k'.repeat(48);
@@ -28,6 +38,12 @@ function buildHarness(options: { googleEnabled?: boolean; key?: string } = {}) {
       findFirst: jest.fn().mockResolvedValue(null),
       findUnique: jest.fn().mockResolvedValue(null),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    user: {
+      findUnique: jest.fn().mockResolvedValue({
+        isActive: true,
+        sessionVersion: 0,
+      }),
     },
   };
   const oidc = {
@@ -52,13 +68,23 @@ function buildHarness(options: { googleEnabled?: boolean; key?: string } = {}) {
         role: 'STUDENT',
       },
     }),
+    linkGoogleIdentity: jest.fn().mockResolvedValue({
+      next: 'linked',
+      redirectTo: '/profile',
+      provider: 'GOOGLE',
+    }),
+  };
+  const jwt = {
+    verifyAsync: jest.fn().mockResolvedValue({ sub: 'user-1', ver: 0 }),
   };
   const methods = {
     googleEnabled: options.googleEnabled ?? true,
   } as unknown as AuthMethodsConfig;
   const config = {
     get: jest.fn((name: string) =>
-      name === 'AUTH_TRANSIENT_ENCRYPTION_KEY' ? options.key ?? KEY : undefined,
+      name === 'AUTH_TRANSIENT_ENCRYPTION_KEY'
+        ? (options.key ?? KEY)
+        : undefined,
     ),
   } as unknown as ConfigService;
 
@@ -67,13 +93,17 @@ function buildHarness(options: { googleEnabled?: boolean; key?: string } = {}) {
     oidc as unknown as GoogleOidcClient,
     passwordless as unknown as PasswordlessAuthService,
     methods,
+    jwt as unknown as JwtService,
     config,
   );
-  return { service, prisma, oidc, passwordless, methods, created };
+  return { service, prisma, oidc, passwordless, methods, jwt, created };
 }
 
 /** Build a stored transaction row the way `start` would have written it. */
-function storedTransaction(browserNonce: string, overrides: Record<string, unknown> = {}) {
+function storedTransaction(
+  browserNonce: string,
+  overrides: Record<string, unknown> = {},
+) {
   const key = derivedKey();
   const codeVerifier = randomToken(32);
   const nonce = randomToken(32);
@@ -114,8 +144,16 @@ describe('GoogleAuthService.start', () => {
 
     // The authorization request carries the same state and nonce that were
     // sealed into the row, plus a PKCE S256 challenge.
-    const nonce = openString(derivedKey(), OAUTH_AAD, row.encryptedNonce as string);
-    const verifier = openString(derivedKey(), OAUTH_AAD, row.encryptedVerifier as string);
+    const nonce = openString(
+      derivedKey(),
+      OAUTH_AAD,
+      row.encryptedNonce as string,
+    );
+    const verifier = openString(
+      derivedKey(),
+      OAUTH_AAD,
+      row.encryptedVerifier as string,
+    );
     expect(oidc.authorizationUrl).toHaveBeenCalledWith({
       state: row.id,
       nonce,
@@ -175,11 +213,7 @@ describe('GoogleAuthService.complete', () => {
     });
 
     expect(result.next).toBe('signed_in');
-    const verifier = openString(
-      derivedKey(),
-      OAUTH_AAD,
-      row.encryptedVerifier,
-    );
+    const verifier = openString(derivedKey(), OAUTH_AAD, row.encryptedVerifier);
     const nonce = openString(derivedKey(), OAUTH_AAD, row.encryptedNonce);
     expect(oidc.exchangeCode).toHaveBeenCalledWith({
       code: 'auth-code',
@@ -217,7 +251,11 @@ describe('GoogleAuthService.complete', () => {
     const { service, prisma } = buildHarness();
 
     await expect(
-      service.complete({ code: 'auth-code', state: 'short', browserNonce: 'x' }),
+      service.complete({
+        code: 'auth-code',
+        state: 'short',
+        browserNonce: 'x',
+      }),
     ).rejects.toThrow(BadRequestException);
     expect(prisma.authOAuthTransaction.findFirst).not.toHaveBeenCalled();
   });
@@ -230,7 +268,11 @@ describe('GoogleAuthService.complete', () => {
     prisma.authOAuthTransaction.findFirst.mockResolvedValue(null);
 
     await expect(
-      service.complete({ code: 'auth-code', state: 'state-value-long-enough', browserNonce: randomToken(32) }),
+      service.complete({
+        code: 'auth-code',
+        state: 'state-value-long-enough',
+        browserNonce: randomToken(32),
+      }),
     ).rejects.toThrow(BadRequestException);
   });
 
@@ -262,14 +304,21 @@ describe('GoogleAuthService.complete', () => {
     const { service, prisma, row } = callbackHarness();
 
     await expect(
-      service.complete({ code: 'auth-code', state: row.id, browserNonce: undefined }),
+      service.complete({
+        code: 'auth-code',
+        state: row.id,
+        browserNonce: undefined,
+      }),
     ).rejects.toThrow(BadRequestException);
     expect(prisma.authOAuthTransaction.updateMany).not.toHaveBeenCalled();
   });
 
   it('rejects a code exchange the library refuses', async () => {
-    const { service, oidc, passwordless, row, browserNonce } = callbackHarness();
-    oidc.exchangeCode.mockRejectedValue(new GoogleIdentityError('code exchange failed'));
+    const { service, oidc, passwordless, row, browserNonce } =
+      callbackHarness();
+    oidc.exchangeCode.mockRejectedValue(
+      new GoogleIdentityError('code exchange failed'),
+    );
 
     await expect(
       service.complete({ code: 'auth-code', state: row.id, browserNonce }),
@@ -281,20 +330,28 @@ describe('GoogleAuthService.complete', () => {
     ['nonce mismatch', 'id token nonce mismatch'],
     ['unverified email', 'id token email is not verified'],
     ['future issued-at', 'id token issued-at is in the future'],
-  ])('rejects a token failing %s with the uniform message', async (_label, message) => {
-    const { service, oidc, passwordless, row, browserNonce } = callbackHarness();
-    oidc.verifyIdToken.mockRejectedValue(new GoogleIdentityError(message));
+  ])(
+    'rejects a token failing %s with the uniform message',
+    async (_label, message) => {
+      const { service, oidc, passwordless, row, browserNonce } =
+        callbackHarness();
+      oidc.verifyIdToken.mockRejectedValue(new GoogleIdentityError(message));
 
-    let error: unknown;
-    try {
-      await service.complete({ code: 'auth-code', state: row.id, browserNonce });
-    } catch (caught) {
-      error = caught;
-    }
-    expect(error).toBeInstanceOf(BadRequestException);
-    expect((error as BadRequestException).message).toBe(PROOF_FAILED_MESSAGE);
-    expect(passwordless.completeGoogleSignIn).not.toHaveBeenCalled();
-  });
+      let error: unknown;
+      try {
+        await service.complete({
+          code: 'auth-code',
+          state: row.id,
+          browserNonce,
+        });
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).message).toBe(PROOF_FAILED_MESSAGE);
+      expect(passwordless.completeGoogleSignIn).not.toHaveBeenCalled();
+    },
+  );
 
   it('refuses a callback while the Google flag is off', async () => {
     const { service, prisma } = buildHarness({ googleEnabled: false });
@@ -321,5 +378,124 @@ describe('GoogleAuthService.complete', () => {
       subject: 'google-subject-123',
       returnPath: null,
     });
+  });
+});
+
+describe('GoogleAuthService link flow', () => {
+  function linkHarness(rowOverrides: Record<string, unknown> = {}) {
+    const browserNonce = randomToken(32);
+    const row = storedTransaction(browserNonce, {
+      returnPath: null,
+      userId: 'user-1',
+      ...rowOverrides,
+    });
+    const harness = buildHarness();
+    harness.prisma.authOAuthTransaction.findFirst.mockResolvedValue(row);
+    harness.prisma.authOAuthTransaction.findUnique.mockResolvedValue({
+      ...row,
+      consumedAt: new Date(),
+    });
+    return { ...harness, row, browserNonce };
+  }
+
+  it('binds a link transaction to the signed-in user', async () => {
+    const { service, created, oidc } = buildHarness();
+
+    await service.startLink('user-1');
+
+    const row = created[0];
+    expect(row.userId).toBe('user-1');
+    // A link always returns to the profile, so the caller cannot smuggle a
+    // post-link redirect through a query parameter.
+    expect(row.returnPath).toBeNull();
+    expect(oidc.authorizationUrl).toHaveBeenCalledWith({
+      state: row.id,
+      nonce: expect.any(String),
+      codeChallenge: expect.any(String),
+    });
+  });
+
+  it('links the verified identity instead of issuing a session', async () => {
+    const { service, passwordless, row, browserNonce } = linkHarness();
+
+    const result = await service.complete({
+      code: 'auth-code',
+      state: row.id,
+      browserNonce,
+      accessToken: 'session-access-token',
+    });
+
+    expect(result).toEqual({
+      next: 'linked',
+      redirectTo: '/profile',
+      provider: 'GOOGLE',
+    });
+    expect(passwordless.linkGoogleIdentity).toHaveBeenCalledWith({
+      userId: 'user-1',
+      email: 'student@example.com',
+      subject: 'google-subject-123',
+    });
+    expect(passwordless.completeGoogleSignIn).not.toHaveBeenCalled();
+  });
+
+  it('refuses a link callback with no live session', async () => {
+    const { service, passwordless, row, browserNonce } = linkHarness();
+
+    await expect(
+      service.complete({ code: 'auth-code', state: row.id, browserNonce }),
+    ).rejects.toThrow(BadRequestException);
+    expect(passwordless.linkGoogleIdentity).not.toHaveBeenCalled();
+  });
+
+  it('refuses a link callback completed by a different account', async () => {
+    const { service, passwordless, jwt, row, browserNonce } = linkHarness();
+    jwt.verifyAsync.mockResolvedValue({ sub: 'someone-else', ver: 0 });
+
+    await expect(
+      service.complete({
+        code: 'auth-code',
+        state: row.id,
+        browserNonce,
+        accessToken: 'other-access-token',
+      }),
+    ).rejects.toThrow(BadRequestException);
+    expect(passwordless.linkGoogleIdentity).not.toHaveBeenCalled();
+  });
+
+  it('refuses a link callback after the session was revoked', async () => {
+    const { service, passwordless, prisma, row, browserNonce } = linkHarness();
+    // Token was minted at version 0 but the account has moved on.
+    prisma.user.findUnique.mockResolvedValue({
+      isActive: true,
+      sessionVersion: 1,
+    });
+
+    await expect(
+      service.complete({
+        code: 'auth-code',
+        state: row.id,
+        browserNonce,
+        accessToken: 'stale-access-token',
+      }),
+    ).rejects.toThrow(BadRequestException);
+    expect(passwordless.linkGoogleIdentity).not.toHaveBeenCalled();
+  });
+
+  it('refuses a link callback for a deactivated account', async () => {
+    const { service, passwordless, prisma, row, browserNonce } = linkHarness();
+    prisma.user.findUnique.mockResolvedValue({
+      isActive: false,
+      sessionVersion: 0,
+    });
+
+    await expect(
+      service.complete({
+        code: 'auth-code',
+        state: row.id,
+        browserNonce,
+        accessToken: 'session-access-token',
+      }),
+    ).rejects.toThrow(BadRequestException);
+    expect(passwordless.linkGoogleIdentity).not.toHaveBeenCalled();
   });
 });

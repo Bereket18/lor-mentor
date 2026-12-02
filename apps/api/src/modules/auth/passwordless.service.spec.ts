@@ -77,6 +77,8 @@ function buildHarness() {
     },
     authIdentity: {
       findUnique: jest.fn().mockResolvedValue(null),
+      create: jest.fn().mockResolvedValue({}),
+      delete: jest.fn().mockResolvedValue({}),
     },
     user: {
       findUnique: jest.fn().mockResolvedValue(null),
@@ -933,7 +935,13 @@ describe('PasswordlessAuthService.completeGoogleSignIn', () => {
     prisma.user.findUnique.mockResolvedValue({ id: 'existing-user' });
 
     await expect(service.completeGoogleSignIn(IDENTITY)).rejects.toThrow(
-      BadRequestException,
+      ConflictException,
+    );
+    // The one non-uniform failure: it points at the method that will work
+    // instead of the generic retry message, and it is safe to name the address
+    // because Google has already verified the caller controls it.
+    await expect(service.completeGoogleSignIn(IDENTITY)).rejects.toThrow(
+      /link Google from your profile/,
     );
     expect(prisma.enrollmentGrant.create).not.toHaveBeenCalled();
     const audits = prisma.auditLog.create.mock.calls as Array<
@@ -991,7 +999,7 @@ describe('PasswordlessAuthService.completeGoogleSignIn', () => {
         subject: 'google-subject-123',
         returnPath: null,
       }),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toThrow(ConflictException);
 
     expect(prisma.user.update).not.toHaveBeenCalled();
     expect(prisma.user.create).not.toHaveBeenCalled();
@@ -1290,5 +1298,182 @@ describe('PasswordlessAuthService.grantStatus', () => {
       existingAccount: false,
       expiresAt,
     });
+  });
+});
+
+describe('PasswordlessAuthService.linkGoogleIdentity', () => {
+  const student = {
+    id: 'user-1',
+    role: 'STUDENT',
+    isActive: true,
+    isAnatomyReviewer: false,
+  };
+
+  it('links the verified subject and audits it', async () => {
+    const { service, prisma } = buildHarness();
+    prisma.user.findUnique.mockResolvedValue(student);
+
+    await expect(
+      service.linkGoogleIdentity({
+        userId: 'user-1',
+        email: 'student@example.com',
+        subject: 'google-subject-123',
+      }),
+    ).resolves.toEqual({
+      next: 'linked',
+      redirectTo: '/profile',
+      provider: 'GOOGLE',
+    });
+    const create = prisma.authIdentity.create.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(create.data).toMatchObject({
+      userId: 'user-1',
+      provider: 'GOOGLE',
+      subject: 'google-subject-123',
+    });
+    const audits = prisma.auditLog.create.mock.calls as Array<
+      [{ data: { action: string } }]
+    >;
+    expect(audits.map((call) => call[0].data.action)).toContain(
+      'AUTH_GOOGLE_IDENTITY_LINKED',
+    );
+  });
+
+  it('treats relinking the same Google account as a no-op', async () => {
+    const { service, prisma } = buildHarness();
+    prisma.user.findUnique.mockResolvedValue(student);
+    prisma.authIdentity.findUnique.mockResolvedValueOnce({
+      subject: 'google-subject-123',
+    });
+
+    await expect(
+      service.linkGoogleIdentity({
+        userId: 'user-1',
+        email: 'student@example.com',
+        subject: 'google-subject-123',
+      }),
+    ).resolves.toMatchObject({ next: 'linked' });
+    expect(prisma.authIdentity.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses to replace a different linked Google account', async () => {
+    const { service, prisma } = buildHarness();
+    prisma.user.findUnique.mockResolvedValue(student);
+    prisma.authIdentity.findUnique.mockResolvedValueOnce({
+      subject: 'a-different-subject',
+    });
+
+    await expect(
+      service.linkGoogleIdentity({
+        userId: 'user-1',
+        email: 'student@example.com',
+        subject: 'google-subject-123',
+      }),
+    ).rejects.toThrow(ConflictException);
+    expect(prisma.authIdentity.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses a Google account already linked elsewhere', async () => {
+    const { service, prisma } = buildHarness();
+    prisma.user.findUnique.mockResolvedValue(student);
+    prisma.authIdentity.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ userId: 'another-user' });
+
+    await expect(
+      service.linkGoogleIdentity({
+        userId: 'user-1',
+        email: 'student@example.com',
+        subject: 'google-subject-123',
+      }),
+    ).rejects.toThrow(ConflictException);
+    expect(prisma.authIdentity.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses to link Google to a password-only account', async () => {
+    const { service, prisma } = buildHarness();
+    prisma.user.findUnique.mockResolvedValue({ ...student, role: 'ADMIN' });
+
+    await expect(
+      service.linkGoogleIdentity({
+        userId: 'user-1',
+        email: 'admin@example.com',
+        subject: 'google-subject-123',
+      }),
+    ).rejects.toThrow(ConflictException);
+    expect(prisma.authIdentity.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses to link an inactive account', async () => {
+    const { service, prisma } = buildHarness();
+    prisma.user.findUnique.mockResolvedValue({ ...student, isActive: false });
+
+    await expect(
+      service.linkGoogleIdentity({
+        userId: 'user-1',
+        email: 'student@example.com',
+        subject: 'google-subject-123',
+      }),
+    ).rejects.toThrow(BadRequestException);
+    expect(prisma.authIdentity.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('PasswordlessAuthService.unlinkGoogleIdentity', () => {
+  it('removes the link and audits it when a password still works', async () => {
+    const { service, prisma } = buildHarness();
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      passwordLoginEnabled: true,
+    });
+    prisma.authIdentity.findUnique.mockResolvedValue({ id: 'identity-1' });
+
+    await expect(service.unlinkGoogleIdentity('user-1')).resolves.toEqual({
+      unlinked: true,
+    });
+    expect(prisma.authIdentity.delete).toHaveBeenCalledWith({
+      where: { id: 'identity-1' },
+    });
+    const audits = prisma.auditLog.create.mock.calls as Array<
+      [{ data: { action: string } }]
+    >;
+    expect(audits.map((call) => call[0].data.action)).toContain(
+      'AUTH_GOOGLE_IDENTITY_UNLINKED',
+    );
+  });
+
+  it('refuses to strand a passwordless account', async () => {
+    const { service, prisma } = buildHarness();
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      passwordLoginEnabled: false,
+    });
+    prisma.authIdentity.findUnique.mockResolvedValue({ id: 'identity-1' });
+
+    await expect(service.unlinkGoogleIdentity('user-1')).rejects.toThrow(
+      ConflictException,
+    );
+    expect(prisma.authIdentity.delete).not.toHaveBeenCalled();
+  });
+
+  it('reports a link that is not there', async () => {
+    const { service, prisma } = buildHarness();
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      passwordLoginEnabled: true,
+    });
+
+    await expect(service.unlinkGoogleIdentity('user-1')).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
+  it('reports an unknown user', async () => {
+    const { service } = buildHarness();
+
+    await expect(service.unlinkGoogleIdentity('missing')).rejects.toThrow(
+      NotFoundException,
+    );
   });
 });
