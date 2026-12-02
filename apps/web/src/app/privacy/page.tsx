@@ -8,11 +8,16 @@ import { LegalSection, LegalShell } from "@/components/legal/legal-shell";
  * because the sign-in screen has to link to something once Google sign-in is
  * switched on: collecting a name and email address through Google without a
  * stated purpose and retention rule would be worse than a visible draft.
+ *
+ * Until the college approves the wording, the page is `noindex` (metadata
+ * below plus the X-Robots-Tag header in next.config.ts) and the draft banner
+ * in LegalShell is visible. Removing either is part of publishing final text.
  */
 export const metadata: Metadata = {
   title: "Privacy notice | Lor Mentor",
   description:
     "How Lor Mentor and Lorcan Medical College handle personal data, including data received from signing in with Google.",
+  robots: { index: false, follow: false },
 };
 
 export default function PrivacyPage() {

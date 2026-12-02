@@ -86,6 +86,18 @@ const nextConfig: NextConfig = {
         source: "/help",
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
       },
+      // The policy pages are drafts awaiting college approval. They are public
+      // because the sign-in consent sentence links to them, but unapproved
+      // legal text must not be indexed. Remove these two entries only when the
+      // college approves the final wording (and the page metadata with it).
+      {
+        source: "/privacy",
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
+      {
+        source: "/terms",
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
     ];
   },
 };

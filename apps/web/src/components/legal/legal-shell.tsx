@@ -79,10 +79,12 @@ export function LegalShell({
               color: "var(--text-primary)",
             }}
           >
-            <strong className="font-semibold">Draft.</strong> This wording is a
-            starting point prepared for the college to review. It is not legal
-            advice and must be checked and approved by the college before it is
-            relied on.
+            <strong className="font-semibold">
+              Draft, pending college approval.
+            </strong>{" "}
+            This wording is a starting point prepared for the college to review.
+            It is not legal advice, has not been approved, and must be checked
+            and approved by the college before it is relied on.
           </div>
         )}
 

@@ -7,11 +7,16 @@ import { LegalSection, LegalShell } from "@/components/legal/legal-shell";
  * A starting point for the college to review, edited down to what a student
  * actually needs to know before signing in. It is linked from the sign-in
  * screen's consent sentence.
+ *
+ * Until the college approves the wording, the page is `noindex` (metadata
+ * below plus the X-Robots-Tag header in next.config.ts) and the draft banner
+ * in LegalShell is visible. Removing either is part of publishing final text.
  */
 export const metadata: Metadata = {
   title: "Terms of use | Lor Mentor",
   description:
     "The terms for using Lor Mentor, the learning platform for Lorcan Medical College students.",
+  robots: { index: false, follow: false },
 };
 
 export default function TermsPage() {
