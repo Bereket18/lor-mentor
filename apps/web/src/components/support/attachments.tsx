@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { ImagePlus, Loader2, RotateCcw, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import api from "@/lib/api";
@@ -20,17 +20,25 @@ function bytesLabel(bytes: number): string {
 }
 
 function useObjectUrl(blob: Blob | undefined): string | null {
-  // createObjectURL is an external resource, so it is created from the blob
-  // value and revoked when that value (or the component) goes away. No state
-  // is involved, which keeps the effect to a pure cleanup subscription.
-  const url = useMemo(
-    () => (blob ? URL.createObjectURL(blob) : null),
-    [blob],
-  );
+  // createObjectURL is an external resource, so the URL is created in an effect
+  // rather than during render. That also makes it survive StrictMode's
+  // mount/unmount/mount: the cleanup revokes the first URL and the second
+  // effect run creates a fresh one, so the preview stays live. Creating it in a
+  // `useMemo` let StrictMode revoke the memoised URL and then reuse it.
+  const [url, setUrl] = useState<string | null>(null);
+  /* eslint-disable react-hooks/set-state-in-effect -- An object URL is an
+     external browser resource, so React state has to track it; there is no
+     render-time equivalent that survives StrictMode's mount/unmount/mount. */
   useEffect(() => {
-    if (!url) return;
-    return () => URL.revokeObjectURL(url);
-  }, [url]);
+    if (!blob) {
+      setUrl(null);
+      return;
+    }
+    const next = URL.createObjectURL(blob);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [blob]);
+  /* eslint-enable react-hooks/set-state-in-effect */
   return url;
 }
 
