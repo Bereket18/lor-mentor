@@ -141,12 +141,15 @@ export function Topbar({ onMenuToggle, drawerOpen = false }: TopbarProps) {
             <Menu className="h-5 w-5" />
           </button>
         )}
-        <h1
+        {/* The page heading, not a second document heading: the page itself
+            owns the h1, so this is deliberately a p. It used to be an h1 and
+            gave every signed-in page two. */}
+        <p
           className="truncate text-sm font-semibold tracking-wide"
           style={{ color: "var(--text-primary)" }}
         >
           {title}
-        </h1>
+        </p>
       </div>
 
       {/* -- Right -------------------------------------- */}
