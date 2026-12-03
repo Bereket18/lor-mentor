@@ -109,8 +109,18 @@ test.describe("student help centre", () => {
       buffer: TINY_PNG,
     });
 
-    // Client-side preview and a removable chip, sized for touch.
-    await expect(page.getByAltText("Preview of screenshot.png")).toBeVisible();
+    // Client-side preview and a removable chip, sized for touch. The preview
+    // must actually decode: naturalWidth stays 0 if the object URL was revoked
+    // (the StrictMode bug), so this is the assertion that catches it.
+    const preview = page.getByAltText("Preview of screenshot.png");
+    await expect(preview).toBeVisible();
+    await expect
+      .poll(
+        async () =>
+          preview.evaluate((img: HTMLImageElement) => img.naturalWidth),
+        { timeout: 10_000 },
+      )
+      .toBeGreaterThan(0);
     await expect(
       page.getByRole("button", { name: "Remove screenshot.png" }),
     ).toBeVisible();
