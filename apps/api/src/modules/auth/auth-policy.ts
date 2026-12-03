@@ -87,7 +87,7 @@ export const METHODS_IP_PER_MINUTE = 600;
 
 /** Cache-Control for `GET /auth/methods`, which no user data depends on. */
 export const METHODS_CACHE_CONTROL =
-  'public, max-age=60, stale-while-revalidate';
+  'public, max-age=60, stale-while-revalidate=60';
 
 /**
  * How long a browser accounting id lives. Long enough that a returning user

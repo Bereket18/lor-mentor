@@ -183,6 +183,9 @@ describe('PasswordlessController method flags', () => {
 
     const flags = await controller.methods(requestWith(), res);
 
+    expect(METHODS_CACHE_CONTROL).toBe(
+      'public, max-age=60, stale-while-revalidate=60',
+    );
     expect(limits.enforceRequest as jest.Mock).toHaveBeenCalledWith(
       expect.anything(),
       'methods',
@@ -190,12 +193,30 @@ describe('PasswordlessController method flags', () => {
     );
     expect(setHeader).toHaveBeenCalledWith(
       'Cache-Control',
-      METHODS_CACHE_CONTROL,
+      'public, max-age=60, stale-while-revalidate=60',
     );
     expect(flags).toEqual({ googleEnabled: false, emailLinkEnabled: true });
     expect(
       (service as unknown as { methodFlags: jest.Mock }).methodFlags,
     ).toHaveBeenCalledTimes(1);
+  });
+
+  it('is cacheable by a shared cache: no Set-Cookie and no Cookie in Vary', async () => {
+    const { controller, res, setHeader, cookie } = harness();
+
+    await controller.methods(requestWith(), res);
+
+    // A response that sets a cookie, or varies on one, cannot be shared by a
+    // cache, so marking it `public` would be unsafe and misleading.
+    expect(cookie).not.toHaveBeenCalled();
+    const headers = (setHeader as jest.Mock).mock.calls.map(
+      ([name, value]) => [String(name).toLowerCase(), String(value)] as const,
+    );
+    expect(headers.map(([name]) => name)).not.toContain('set-cookie');
+    expect(headers).not.toContainEqual(['vary', 'Cookie']);
+    for (const [name, value] of headers) {
+      if (name === 'vary') expect(value).not.toMatch(/cookie/i);
+    }
   });
 });
 
