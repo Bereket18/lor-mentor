@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -103,11 +103,40 @@ export interface SupportPurgeSummary {
 }
 
 /**
+ * Attachments eligible for retention: the ticket is CLOSED and its closure is
+ * older than `cutoff`. `closedAt` is authoritative; the `updatedAt` fallback
+ * covers rows closed before that column existed.
+ */
+export function attachmentPurgeWhere(
+  cutoff: Date,
+): Prisma.SupportAttachmentWhereInput {
+  return {
+    message: {
+      ticket: {
+        status: 'CLOSED',
+        OR: [
+          { closedAt: { lt: cutoff } },
+          { closedAt: null, updatedAt: { lt: cutoff } },
+        ],
+      },
+    },
+  };
+}
+
+/** Row shape the purge needs: the file name plus the owning ticket. */
+export const ATTACHMENT_PURGE_SELECT = {
+  id: true,
+  storedName: true,
+  message: { select: { ticket: { select: { id: true, number: true } } } },
+} satisfies Prisma.SupportAttachmentSelect;
+
+/**
  * Retention purge shared by the service and the CLI script.
  *
  * Selects attachments whose ticket has been CLOSED before `cutoff` and, unless
- * `dryRun`, deletes the files and then their rows. `closedAt` is authoritative;
- * the `updatedAt` fallback covers rows closed before this column existed.
+ * `dryRun`, deletes the files and then their rows. The scheduled path uses
+ * `purgeSupportAttachments` instead, which adds the advisory lock and removes
+ * rows before files.
  */
 export async function purgeClosedAttachments(
   prisma: PrismaClient,
@@ -116,22 +145,8 @@ export async function purgeClosedAttachments(
   options: { dryRun: boolean },
 ): Promise<SupportPurgeSummary> {
   const rows = await prisma.supportAttachment.findMany({
-    where: {
-      message: {
-        ticket: {
-          status: 'CLOSED',
-          OR: [
-            { closedAt: { lt: cutoff } },
-            { closedAt: null, updatedAt: { lt: cutoff } },
-          ],
-        },
-      },
-    },
-    select: {
-      id: true,
-      storedName: true,
-      message: { select: { ticket: { select: { id: true, number: true } } } },
-    },
+    where: attachmentPurgeWhere(cutoff),
+    select: ATTACHMENT_PURGE_SELECT,
   });
 
   const ticketIds = new Set(rows.map((row) => row.message.ticket.id));
