@@ -6,11 +6,13 @@ node_modules/
 dist/
 build/
 
-# Environment variables — NEVER commit these
+# Environment variables - NEVER commit these
 .env
 .env.*
 !.env.example
 !.env.production.example
+# Cheki live smoke test references (the operator's own receipts)
+.env.cheki-smoke
 
 # Database
 *.db

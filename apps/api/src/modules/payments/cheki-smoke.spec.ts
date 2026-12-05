@@ -24,7 +24,10 @@ function failed(code: ChekiFailureCode): ChekiOutcome {
   return { kind: 'FAILED', code, message: 'not printed' };
 }
 
-const decodedOnly: ChekiOutcome = { kind: 'DECODED_ONLY', message: 'not printed' };
+const decodedOnly: ChekiOutcome = {
+  kind: 'DECODED_ONLY',
+  message: 'not printed',
+};
 
 describe('redactSmokeReference', () => {
   it('keeps only the first and last two characters', () => {
@@ -75,9 +78,9 @@ describe('runChekiSmoke', () => {
   it('calls once per configured bank and skips banks with no reference', async () => {
     const calls: ChekiVerifyInput[] = [];
     const client = {
-      verify: jest.fn(async (input: ChekiVerifyInput) => {
+      verify: jest.fn((input: ChekiVerifyInput) => {
         calls.push(input);
-        return verified();
+        return Promise.resolve(verified());
       }),
     };
 
@@ -93,7 +96,11 @@ describe('runChekiSmoke', () => {
       { bank: 'cbe', reference: 'FT1234567890' },
       { bank: 'boa', reference: 'AB12345678' },
     ]);
-    expect(results.map((result) => result.bank)).toEqual(['cbe', 'tele', 'boa']);
+    expect(results.map((result) => result.bank)).toEqual([
+      'cbe',
+      'tele',
+      'boa',
+    ]);
     expect(results[1]).toEqual({
       bank: 'tele',
       reference: null,
@@ -211,9 +218,9 @@ describe('assertSmokeEnvironment', () => {
   });
 
   it('refuses without CHEKI_SMOKE=1', () => {
-    expect(() =>
-      assertSmokeEnvironment({ ...base, CHEKI_SMOKE: '0' }),
-    ).toThrow(/CHEKI_SMOKE=1/);
+    expect(() => assertSmokeEnvironment({ ...base, CHEKI_SMOKE: '0' })).toThrow(
+      /CHEKI_SMOKE=1/,
+    );
   });
 
   it('refuses in production', () => {
