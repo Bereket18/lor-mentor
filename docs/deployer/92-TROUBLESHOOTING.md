@@ -195,3 +195,37 @@ Bundle the four files above into one archive and send that instead:
 ```bash
 tar czf /tmp/diagnostics.tgz /tmp/ps.txt /tmp/logs.txt /tmp/nginx.txt /tmp/migrations.txt
 ```
+
+---
+
+## Local test runs on a memory-tight WSL
+
+The default WSL2 VM on this project's dev machine has about **3.9 GB RAM**
+(plus 8 GB swap). Jest sizes its worker pool to the CPU count, so an
+unconstrained run can exhaust that RAM, kill the VM mid-suite and surface as
+`Wsl/Service/CreateInstance/0x80072746` — which looks like a code failure but
+is not one.
+
+Cap the workers:
+
+```bash
+# API unit and e2e tests, and the web type/base suites
+cd apps/api && npx jest --ci --maxWorkers=2
+cd apps/api && npx jest --config ./test/jest-e2e.json --ci --maxWorkers=2
+
+# Playwright browser runs
+cd apps/web && npx playwright test --workers=1
+```
+
+If the machine has spare RAM, raise the VM limits instead in
+`C:\Users\<you>\.wslconfig` and restart with `wsl --shutdown`:
+
+```ini
+[wsl2]
+memory=8GB
+swap=8GB
+```
+
+Either way, give the run a clean `.next` first: a cache built on another branch
+can fail `web:typecheck` or `web:build` with errors that do not exist in the
+current tree (`rm -rf apps/web/.next`).
