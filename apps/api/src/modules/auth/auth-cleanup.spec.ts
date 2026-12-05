@@ -1,4 +1,7 @@
 import { Logger } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
+import * as os from 'os';
+import * as path from 'path';
 import type { PrismaService } from '../../prisma/prisma.service';
 import {
   AUTH_CLEANUP_INTERVAL_MS,
@@ -21,6 +24,10 @@ function buildPrisma(options: { acquired?: boolean } = {}) {
     authOAuthTransaction: {
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
+    supportAttachment: {
+      findMany: jest.fn().mockResolvedValue([]),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
   };
 
   const prisma = {
@@ -31,6 +38,17 @@ function buildPrisma(options: { acquired?: boolean } = {}) {
   };
 
   return { prisma, tx };
+}
+
+function buildConfig(
+  values: Record<string, string | undefined> = {},
+): ConfigService {
+  const defaults: Record<string, string | undefined> = {
+    SUPPORT_UPLOAD_DIR: path.join(os.tmpdir(), 'lor-support-retention-test'),
+  };
+  return {
+    get: jest.fn((key: string) => values[key] ?? defaults[key]),
+  } as unknown as ConfigService;
 }
 
 describe('purgeExpiredAuthRows', () => {
@@ -111,6 +129,7 @@ describe('AuthCleanupService', () => {
     const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
     const service = new AuthCleanupService(
       prisma as unknown as PrismaService,
+      buildConfig(),
     );
 
     const result = await service.runScheduled();
@@ -130,11 +149,10 @@ describe('AuthCleanupService', () => {
     const prisma = {
       $transaction: jest.fn().mockRejectedValue(new Error('database gone')),
     };
-    const error = jest
-      .spyOn(Logger.prototype, 'error')
-      .mockImplementation();
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
     const service = new AuthCleanupService(
       prisma as unknown as PrismaService,
+      buildConfig(),
     );
 
     await expect(service.runScheduled()).resolves.toBeNull();
@@ -151,6 +169,7 @@ describe('AuthCleanupService', () => {
       const { prisma } = buildPrisma();
       const service = new AuthCleanupService(
         prisma as unknown as PrismaService,
+        buildConfig(),
       );
 
       service.onModuleInit();
@@ -166,5 +185,88 @@ describe('AuthCleanupService', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('AuthCleanupService support retention', () => {
+  it('does nothing unless SUPPORT_RETENTION_ENABLED is exactly "true"', async () => {
+    const { prisma, tx } = buildPrisma();
+    const service = new AuthCleanupService(
+      prisma as unknown as PrismaService,
+      buildConfig({ SUPPORT_RETENTION_ENABLED: '1' }),
+    );
+
+    await expect(service.runSupportRetention()).resolves.toBeNull();
+    expect(tx.supportAttachment.findMany).not.toHaveBeenCalled();
+    expect(tx.supportAttachment.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('deletes eligible rows under the lock and logs counts only', async () => {
+    const { prisma, tx } = buildPrisma();
+    tx.supportAttachment.findMany.mockResolvedValue([
+      {
+        id: 'a1',
+        storedName: 'one.png',
+        message: { ticket: { id: 't1', number: 7 } },
+      },
+      {
+        id: 'a2',
+        storedName: 'two.png',
+        message: { ticket: { id: 't1', number: 7 } },
+      },
+    ]);
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+    const service = new AuthCleanupService(
+      prisma as unknown as PrismaService,
+      buildConfig({ SUPPORT_RETENTION_ENABLED: 'true' }),
+    );
+
+    const result = await service.runSupportRetention();
+
+    expect(result).toMatchObject({
+      tickets: 1,
+      attachments: 2,
+      files: 2,
+    });
+    expect(tx.supportAttachment.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['a1', 'a2'] } },
+    });
+    const message = log.mock.calls.map((call) => String(call[0])).join('\n');
+    expect(message).toContain(
+      'support_retention_removed tickets=1 attachments=2 files=2',
+    );
+    expect(message).not.toContain('T-000007');
+    log.mockRestore();
+  });
+
+  it('returns null without deleting when another instance holds the lock', async () => {
+    const { prisma, tx } = buildPrisma({ acquired: false });
+    const service = new AuthCleanupService(
+      prisma as unknown as PrismaService,
+      buildConfig({ SUPPORT_RETENTION_ENABLED: 'true' }),
+    );
+
+    await expect(service.runSupportRetention()).resolves.toBeNull();
+    expect(tx.supportAttachment.findMany).not.toHaveBeenCalled();
+    expect(tx.supportAttachment.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('logs and swallows a support failure without losing the auth result', async () => {
+    const { prisma, tx } = buildPrisma();
+    tx.authChallenge.deleteMany.mockResolvedValue({ count: 2 });
+    tx.supportAttachment.findMany.mockRejectedValue(new Error('disk gone'));
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    const service = new AuthCleanupService(
+      prisma as unknown as PrismaService,
+      buildConfig({ SUPPORT_RETENTION_ENABLED: 'true' }),
+    );
+
+    const result = await service.runScheduled();
+
+    expect(result?.challenges).toBe(2);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('support_retention_failed disk gone'),
+    );
+    error.mockRestore();
   });
 });

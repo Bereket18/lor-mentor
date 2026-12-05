@@ -238,8 +238,23 @@ Schedule the dry run first and keep its output; only switch the cron entry to
   node dist/src/scripts/support-retention.js >> /var/log/lor-support-retention.log 2>&1
 ```
 
+#### Scheduled sweep (opt-in)
+
+The API can also run this purge hourly. Set `SUPPORT_RETENTION_ENABLED=true`
+and the existing hourly cleanup sweep calls the same retention logic under its
+own transaction-scoped advisory lock, so only one instance deletes per tick. It
+logs counts only:
+
+```text
+support_retention_removed tickets=2 attachments=5 files=5 duration_ms=31
+```
+
+Ticket numbers are never logged on the scheduled path. The flag defaults to
+`false`; the manual dry run above remains the way to confirm the cutoff before
+enabling it.
+
 Retention never touches ticket messages or the database rows of live tickets,
-so it does not replace the backups above — keep taking both.
+so it does not replace the backups above - keep taking both.
 
 ---
 

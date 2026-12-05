@@ -420,6 +420,30 @@ describe('validateEnv', () => {
     ).toThrow(/GOOGLE_CLIENT_ID is required when AUTH_GOOGLE_ENABLED is true/);
   });
 
+  it('rejects a non-boolean SUPPORT_RETENTION_ENABLED', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        JWT_ACCESS_SECRET: 'test-access',
+        JWT_REFRESH_SECRET: 'test-refresh',
+        DATABASE_URL: 'postgresql://localhost/test',
+        SUPPORT_RETENTION_ENABLED: 'yes',
+      }),
+    ).toThrow(/SUPPORT_RETENTION_ENABLED must be either "true" or "false"/);
+  });
+
+  it('accepts SUPPORT_RETENTION_ENABLED=false', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        JWT_ACCESS_SECRET: 'test-access',
+        JWT_REFRESH_SECRET: 'test-refresh',
+        DATABASE_URL: 'postgresql://localhost/test',
+        SUPPORT_RETENTION_ENABLED: 'false',
+      }),
+    ).not.toThrow();
+  });
+
   it('requires the transaction key when Google sign-in is enabled', () => {
     expect(() =>
       validateEnv({

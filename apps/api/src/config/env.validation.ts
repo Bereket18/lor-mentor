@@ -386,11 +386,14 @@ export function validateEnv(
     errors.push(uploadDirProblem);
   }
 
-  // Passwordless sign-in flags are strict booleans, defaulting to off. When the
-  // email method is switched on, its hashing pepper is mandatory: a missing
-  // pepper would silently fall back to an unpeppered hash, which is not the
-  // reviewed design.
-  for (const key of ['AUTH_GOOGLE_ENABLED', 'AUTH_EMAIL_LINK_ENABLED']) {
+  // Boolean feature flags are strict, defaulting to off. When the email method
+  // is switched on, its hashing pepper is mandatory: a missing pepper would
+  // silently fall back to an unpeppered hash, which is not the reviewed design.
+  for (const key of [
+    'AUTH_GOOGLE_ENABLED',
+    'AUTH_EMAIL_LINK_ENABLED',
+    'SUPPORT_RETENTION_ENABLED',
+  ]) {
     const value = config[key];
     if (value === undefined || value === null || value === '') continue;
     const normalized = stringValue(value).trim().toLowerCase();

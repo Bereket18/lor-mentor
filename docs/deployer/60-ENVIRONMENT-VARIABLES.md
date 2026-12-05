@@ -195,6 +195,7 @@ at boot: they only deliver to the account owner. See [docs/deployer/50-INTEGRATI
 | `SUPPORT_EMAIL` | Inbox for new-ticket notifications; blank falls back to `SMTP_FROM`. Also shown in the "email us directly" line on the public `/help` page | O | S | The college's support mailbox | Same |
 | `SUPPORT_FAQ_DRAFT_BANNER` | `true`/`false`; shows the "these articles are still a draft" notice on the help pages. Default `true` when unset | O | S | `false` once the college has approved the wording | Same |
 | `SUPPORT_UPLOAD_DIR` | Private directory for ticket attachment images | O (`uploads/support`) | S | Compose sets `/app/apps/api/uploads/support` (the `support_uploads` volume) | Same |
+| `SUPPORT_RETENTION_ENABLED` | `true`/`false`; runs attachment retention in the API's hourly cleanup sweep under an advisory lock. Default `false` | O | S | `true` only after the dry run in §4.6 looks right | Same |
 
 `SUPPORT_EMAIL` is validated as an email address when set. It is exposed, with
 `SUPPORT_FAQ_DRAFT_BANNER`, on the public `GET /support/public/info` endpoint so
@@ -207,7 +208,10 @@ is refused at boot if it contains `..` or points inside a `public` directory:
 attachments are private and are only served through the authorised API route.
 Back the directory up with the `uploads` volumes (§4.5 of
 [30-DATABASE-AND-BACKUPS.md](30-DATABASE-AND-BACKUPS.md)) and prune old closed
-tickets with `support:retention` (§4.6).
+tickets with `support:retention` (§4.6). Setting
+`SUPPORT_RETENTION_ENABLED=true` runs the same purge in the hourly cleanup
+sweep instead of a separate cron entry; leave it `false` until the manual dry
+run looks right.
 
 ### AI
 
