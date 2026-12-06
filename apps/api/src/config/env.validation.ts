@@ -139,6 +139,19 @@ export function validateEnv(
     }
   }
 
+  // How early a student may start a renewal while the current subscription is
+  // still ACTIVE. The approval extends from the existing end date, so this only
+  // controls when the payment may be started, never the subscription length.
+  if (
+    config.RENEWAL_WINDOW_DAYS !== undefined &&
+    config.RENEWAL_WINDOW_DAYS !== ''
+  ) {
+    const days = Number(config.RENEWAL_WINDOW_DAYS);
+    if (!Number.isInteger(days) || days < 1 || days > 90) {
+      errors.push('RENEWAL_WINDOW_DAYS must be an integer between 1 and 90');
+    }
+  }
+
   // In production, refuse weak/placeholder JWT secrets outright.
   if (isProd) {
     if (
@@ -393,6 +406,9 @@ export function validateEnv(
     'AUTH_GOOGLE_ENABLED',
     'AUTH_EMAIL_LINK_ENABLED',
     'SUPPORT_RETENTION_ENABLED',
+    'PAYMENTS_RECONCILIATION_ENABLED',
+    'SUBSCRIPTION_SWEEPER_ENABLED',
+    'SUBSCRIPTION_REMINDERS_ENABLED',
   ]) {
     const value = config[key];
     if (value === undefined || value === null || value === '') continue;

@@ -475,7 +475,10 @@ export class ChapaService {
         // Chapa only allows letters/numbers/hyphens/underscores/spaces/dots
         // in this field (a "/" is rejected), so plan/amount uses a hyphen:
         // "6-month subscription - 500".
-        description: `${plan.name.trim()} - ${Number(plan.priceETB)}`.slice(0, 50),
+        description: `${plan.name.trim()} - ${Number(plan.priceETB)}`.slice(
+          0,
+          50,
+        ),
       },
     };
 
@@ -581,7 +584,10 @@ export class ChapaService {
           'You will be notified when it is approved or rejected; you cannot start another payment until then.',
       );
     }
-    return this.resolvePendingChapa({ ...payment, txRef: payment.txRef }, planId);
+    return this.resolvePendingChapa(
+      { ...payment, txRef: payment.txRef },
+      planId,
+    );
   }
 
   /**
@@ -747,7 +753,9 @@ export class ChapaService {
         'Your previous payment was just resolved by another request. Please try again.',
       );
     }
-    this.logger.warn(`Expired abandoned Chapa checkout ${payment.txRef}: ${reason}`);
+    this.logger.warn(
+      `Expired abandoned Chapa checkout ${payment.txRef}: ${reason}`,
+    );
     return null; // fall through: create a fresh checkout
   }
 
@@ -1056,10 +1064,11 @@ export class ChapaService {
       // Domain failures are deterministic (unknown reference or a race that
       // another caller already resolved) and must not make Chapa retry
       // forever. Anything else is transient: 5xx.
-      if (err instanceof BadRequestException || err instanceof NotFoundException) {
-        this.logger.warn(
-          `Chapa webhook for ${txRef} ignored: ${err.message}`,
-        );
+      if (
+        err instanceof BadRequestException ||
+        err instanceof NotFoundException
+      ) {
+        this.logger.warn(`Chapa webhook for ${txRef} ignored: ${err.message}`);
         return { received: true };
       }
       this.logger.error(`Webhook approval failed for ${txRef}: ${String(err)}`);
@@ -1095,7 +1104,11 @@ export class ChapaService {
       typeof event.event === 'string' ? event.event.toLowerCase() : '';
     const status =
       typeof event.status === 'string' ? event.status.toLowerCase() : '';
-    if (name === 'charge.refunded' || status === 'refunded' || status === 'refunding') {
+    if (
+      name === 'charge.refunded' ||
+      status === 'refunded' ||
+      status === 'refunding'
+    ) {
       return 'REFUND';
     }
     if (name === 'charge.reversed' || status === 'reversed') {
@@ -1234,8 +1247,7 @@ export class ChapaService {
         typeof event.amount === 'string' || typeof event.amount === 'number'
           ? event.amount
           : null,
-      currency:
-        typeof event.currency === 'string' ? event.currency : null,
+      currency: typeof event.currency === 'string' ? event.currency : null,
       mode: typeof event.mode === 'string' ? event.mode : null,
       reference,
     } as Prisma.InputJsonValue;
@@ -1527,6 +1539,16 @@ export class ChapaService {
   }
 
   /**
+   * Reconciliation entry point. Identical to lazy resolution except for the
+   * recorded source, so a background sweep can never invent a second approval
+   * path: it loads the row, verifies with the configured timeout, and hands
+   * the answer to `processVerifiedGatewayPayment`.
+   */
+  reconcileChapaMoney(txRef: string): Promise<GatewayPaymentOutcome> {
+    return this.confirmGatewayPayment(txRef, 'reconciliation');
+  }
+
+  /**
    * THE single decision point for Chapa-verified money.
    *
    * The webhook, browser callback, verify endpoint, lazy checkout resolution
@@ -1736,7 +1758,10 @@ export class ChapaService {
       // never RETRY when the money is verified.
       const fresh = await this.reloadGatewayPayment(payment.id);
       if (fresh?.status === 'APPROVED') return this.alreadyApproved(fresh);
-      if (fresh && (fresh.status === 'REJECTED' || fresh.status === 'REVERSED')) {
+      if (
+        fresh &&
+        (fresh.status === 'REJECTED' || fresh.status === 'REVERSED')
+      ) {
         await this.recordLatePaymentOnTerminalRow(fresh, txRef, {
           reference: data?.reference ?? null,
           amount: toDecimal(data?.amount)?.toString() ?? null,
