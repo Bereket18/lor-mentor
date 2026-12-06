@@ -93,9 +93,14 @@ describe('PaymentsService bank verification security', () => {
     generate: jest.fn(),
   } as unknown as ReceiptService;
 
+  let renewalWindowDays: number | undefined;
+
   const config = {
     get: jest.fn((key: string) => {
       if (key === 'COMPANY_BANK_ACCOUNTS') return '1000123456789';
+      if (key === 'RENEWAL_WINDOW_DAYS' && renewalWindowDays !== undefined) {
+        return String(renewalWindowDays);
+      }
       return undefined;
     }),
   } as unknown as ConfigService;
@@ -194,6 +199,72 @@ describe('PaymentsService bank verification security', () => {
     createdData = {};
     createPayment.mockClear();
     extract.mockReset();
+    renewalWindowDays = undefined;
+  });
+
+  describe('renewal window', () => {
+    const DAY = 86_400_000;
+    const subEndingIn = (days: number) => ({
+      status: 'ACTIVE' as const,
+      endDate: new Date(Date.now() + days * DAY),
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('refuses a renewal before the window opens', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-06T12:00:00Z'));
+      findSubscription.mockResolvedValue(subEndingIn(30));
+
+      await expect(
+        service.assertNoActiveSubscription('student-1'),
+      ).rejects.toThrow(/within 14 days of its end date/);
+    });
+
+    it('allows a renewal inside the default 14-day window', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-06T12:00:00Z'));
+      findSubscription.mockResolvedValue(subEndingIn(10));
+
+      await expect(
+        service.assertNoActiveSubscription('student-1'),
+      ).resolves.toBeUndefined();
+    });
+
+    it('allows a payment once the subscription has already ended', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-06T12:00:00Z'));
+      findSubscription.mockResolvedValue(subEndingIn(-1));
+
+      await expect(
+        service.assertNoActiveSubscription('student-1'),
+      ).resolves.toBeUndefined();
+    });
+
+    it('honours a configured window', async () => {
+      renewalWindowDays = 30;
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-06T12:00:00Z'));
+      findSubscription.mockResolvedValue(subEndingIn(20));
+
+      await expect(
+        service.assertNoActiveSubscription('student-1'),
+      ).resolves.toBeUndefined();
+    });
+
+    it('still refuses a second payment when one is pending inside the window', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-06T12:00:00Z'));
+      findSubscription.mockResolvedValue(subEndingIn(10));
+      findPending.mockResolvedValue({
+        id: 'pay-pending',
+        method: 'MANUAL',
+        status: 'PENDING',
+      });
+
+      await expect(
+        service.verifyAndSubmit('student-1', dashenDto),
+      ).rejects.toThrow(/awaiting admin review/);
+      expect(createPayment).not.toHaveBeenCalled();
+      expect(extract).not.toHaveBeenCalled();
+    });
   });
 
   // The admin queue scope (a row is listed when ANY of these holds): every
@@ -2021,9 +2092,7 @@ describe('PaymentsService plan snapshots on approval', () => {
       await expect(
         service.finalizeApproval('pay-1', { allowExpiredOrCancelled: true }),
       ).rejects.toThrow(
-        status === 'REJECTED'
-          ? /already been rejected/
-          : /has been reversed/,
+        status === 'REJECTED' ? /already been rejected/ : /has been reversed/,
       );
       expect(transition).not.toHaveBeenCalled();
     }
@@ -2134,7 +2203,9 @@ describe('PaymentsService receipt resilience', () => {
       status: 'PENDING',
       receiptNumber: null,
     });
-    generateReceipt.mockRejectedValue(new Error('ENOSPC: no space left on device'));
+    generateReceipt.mockRejectedValue(
+      new Error('ENOSPC: no space left on device'),
+    );
 
     const result = await service.finalizeApproval('pay-1', { paidAt });
 
@@ -2232,9 +2303,9 @@ describe('PaymentsService receipt resilience', () => {
       status: 'PENDING',
     });
 
-    await expect(
-      service.regenerateReceipt('pay-1', 'admin-1'),
-    ).rejects.toThrow(/approved/i);
+    await expect(service.regenerateReceipt('pay-1', 'admin-1')).rejects.toThrow(
+      /approved/i,
+    );
     expect(generateReceipt).not.toHaveBeenCalled();
   });
 });

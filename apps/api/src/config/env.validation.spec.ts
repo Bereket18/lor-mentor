@@ -444,6 +444,52 @@ describe('validateEnv', () => {
     ).not.toThrow();
   });
 
+  it('accepts the default renewal window and disabled scheduled jobs', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        JWT_ACCESS_SECRET: 'test-access',
+        JWT_REFRESH_SECRET: 'test-refresh',
+        DATABASE_URL: 'postgresql://localhost/test',
+        RENEWAL_WINDOW_DAYS: '14',
+        PAYMENTS_RECONCILIATION_ENABLED: 'false',
+        SUBSCRIPTION_SWEEPER_ENABLED: 'false',
+        SUBSCRIPTION_REMINDERS_ENABLED: 'false',
+      }),
+    ).not.toThrow();
+  });
+
+  it.each(['0', '91', '1.5', 'many'])(
+    'rejects RENEWAL_WINDOW_DAYS=%s',
+    (value) => {
+      expect(() =>
+        validateEnv({
+          NODE_ENV: 'test',
+          JWT_ACCESS_SECRET: 'test-access',
+          JWT_REFRESH_SECRET: 'test-refresh',
+          DATABASE_URL: 'postgresql://localhost/test',
+          RENEWAL_WINDOW_DAYS: value,
+        }),
+      ).toThrow(/RENEWAL_WINDOW_DAYS must be an integer between 1 and 90/);
+    },
+  );
+
+  it.each([
+    'PAYMENTS_RECONCILIATION_ENABLED',
+    'SUBSCRIPTION_SWEEPER_ENABLED',
+    'SUBSCRIPTION_REMINDERS_ENABLED',
+  ])('rejects a non-boolean %s', (key) => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'test',
+        JWT_ACCESS_SECRET: 'test-access',
+        JWT_REFRESH_SECRET: 'test-refresh',
+        DATABASE_URL: 'postgresql://localhost/test',
+        [key]: 'yes',
+      }),
+    ).toThrow(new RegExp(`${key} must be either "true" or "false"`));
+  });
+
   it('requires the transaction key when Google sign-in is enabled', () => {
     expect(() =>
       validateEnv({
