@@ -788,6 +788,28 @@ describe('SupportService', () => {
       );
     });
 
+    it('does not move a RESOLVED ticket back to awaiting the student', async () => {
+      // Regression: a staff reply after an admin resolved a ticket used to set
+      // status back to AWAITING_STUDENT and clear resolvedAt.
+      findUniqueTicket.mockResolvedValue({
+        id: 'ticket-1',
+        number: 1,
+        subject: 'Payment not showing',
+        status: 'RESOLVED',
+        userId: 'student-1',
+        firstStaffReplyAt: new Date('2026-11-01T08:00:00.000Z'),
+        user: { email: 'student@example.com', fullName: 'Student One' },
+      });
+
+      await service.replyAsStaff(admin, 'ticket-1', { body: 'One more note.' });
+
+      const lastCall = updateTicket.mock.calls[
+        updateTicket.mock.calls.length - 1
+      ][0] as { data: Record<string, unknown> };
+      expect(lastCall.data.status).toBe('RESOLVED');
+      expect(lastCall.data).not.toHaveProperty('resolvedAt');
+    });
+
     it('does not move firstStaffReplyAt once it has been stamped', async () => {
       findUniqueTicket.mockResolvedValue({
         id: 'ticket-1',

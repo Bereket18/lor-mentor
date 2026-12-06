@@ -686,10 +686,15 @@ export class SupportService {
       await tx.supportTicket.update({
         where: { id: ticketId },
         data: {
-          status: 'AWAITING_STUDENT',
+          // A staff reply takes the ball back from the student, but only while
+          // the conversation is live. A ticket an admin already RESOLVED (or
+          // CLOSED, which is refused above) must never be dragged back to
+          // AWAITING_STUDENT, and its resolvedAt must stay put.
+          status:
+            ticket.status === 'OPEN' ? 'AWAITING_STUDENT' : ticket.status,
           lastMessageAt: created.createdAt,
           lastStaffReadAt: created.createdAt,
-          resolvedAt: null,
+          ...(ticket.status === 'OPEN' ? { resolvedAt: null } : {}),
           // Stamp the first answer only; a later reply must not overwrite it.
           ...(ticket.firstStaffReplyAt
             ? {}
