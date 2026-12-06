@@ -140,39 +140,44 @@ describeWithDb('payments scheduled jobs (real Postgres)', () => {
 
   describe('EXPIRED/CANCELLED reconciliation and the single-runner lock', () => {
     it('selects only the required rows and counts outcomes without approving', async () => {
-      const user = await createUser('reconcile');
+      const owner = await createUser('reconcile');
+      // `Payment` has a partial unique index allowing only one PENDING payment
+      // per user, so each PENDING row needs its own student.
+      const pendingA = await createUser('reconcile-pending-a');
+      const pendingB = await createUser('reconcile-pending-b');
+      const pendingYoung = await createUser('reconcile-pending-young');
       // A far-past clock keeps this test's rows older than anything another
       // spec may have left in the shared disposable database, so the ordered
       // `take 25` always starts with the four rows this test owns. Foreign
       // rows can appear after them and are answered as NOT_PAID below.
       const now = new Date('2000-01-01T12:00:00.000Z');
 
-      const oldPending = await createPayment(user.id, {
+      const oldPending = await createPayment(pendingA.id, {
         status: 'PENDING',
         createdAt: new Date(now.getTime() - 10 * 60_000),
         updatedAt: new Date(now.getTime() - 10 * 60_000),
       });
-      const retryPending = await createPayment(user.id, {
+      const retryPending = await createPayment(pendingB.id, {
         status: 'PENDING',
         createdAt: new Date(now.getTime() - 20 * 60_000),
         updatedAt: new Date(now.getTime() - 20 * 60_000),
       });
-      const recentExpired = await createPayment(user.id, {
+      const recentExpired = await createPayment(owner.id, {
         status: 'EXPIRED',
         updatedAt: new Date(now.getTime() - 2 * HOUR),
       });
-      const recentCancelled = await createPayment(user.id, {
+      const recentCancelled = await createPayment(owner.id, {
         status: 'CANCELLED',
         updatedAt: new Date(now.getTime() - 3 * HOUR),
       });
       // Too young to touch.
-      const tooYoung = await createPayment(user.id, {
+      const tooYoung = await createPayment(pendingYoung.id, {
         status: 'PENDING',
         createdAt: new Date(now.getTime() - 60_000),
         updatedAt: new Date(now.getTime() - 60_000),
       });
       // Too old to keep re-checking.
-      const tooOld = await createPayment(user.id, {
+      const tooOld = await createPayment(owner.id, {
         status: 'EXPIRED',
         updatedAt: new Date(now.getTime() - 100 * HOUR),
       });
@@ -214,7 +219,18 @@ describeWithDb('payments scheduled jobs (real Postgres)', () => {
       expect(calledRefs).not.toContain(tooOld.txRef);
       // The job only counts; nothing is written outside the decision function.
       const untouched = await prisma.payment.findMany({
-        where: { userId: user.id },
+        where: {
+          txRef: {
+            in: [
+              oldPending.txRef,
+              retryPending.txRef,
+              recentExpired.txRef,
+              recentCancelled.txRef,
+              tooYoung.txRef,
+              tooOld.txRef,
+            ] as string[],
+          },
+        },
         select: { status: true },
       });
       expect(untouched.map((row) => row.status).sort()).toEqual(

@@ -8,8 +8,8 @@ import {
 } from "../src/lib/support-faq";
 
 test.describe("help-centre content", () => {
-  test("ships the twelve drafted articles with every category represented", () => {
-    expect(SUPPORT_FAQ_ARTICLES).toHaveLength(12);
+  test("ships the fourteen drafted articles with every category represented", () => {
+    expect(SUPPORT_FAQ_ARTICLES).toHaveLength(14);
     const categories = new Set(SUPPORT_FAQ_ARTICLES.map((a) => a.category));
     expect(categories).toEqual(
       new Set(["PAYMENT", "ACCOUNT", "COURSE", "TECHNICAL", "OTHER"]),
