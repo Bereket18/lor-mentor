@@ -101,12 +101,9 @@ export default function AdminTicketThreadPage() {
   const detail = detailQuery.data;
 
   function refresh() {
-    void queryClient.invalidateQueries({
-      queryKey: ["admin", "support", "ticket", ticketId],
-    });
-    void queryClient.invalidateQueries({
-      queryKey: ["admin", "support", "tickets"],
-    });
+    // Invalidate the whole admin support namespace: the ticket, the list and
+    // any status counts/summary, so a status change is never left stale.
+    void queryClient.invalidateQueries({ queryKey: ["admin", "support"] });
   }
 
   const sendReply = useMutation({
