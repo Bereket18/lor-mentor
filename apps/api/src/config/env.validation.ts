@@ -372,6 +372,18 @@ export function validateEnv(
     }
   }
 
+  // Optional public contact details for the signed-out help page. Free text
+  // (a phone number or opening hours), but bounded and single-line so a typo
+  // cannot inject markup or break the page layout.
+  for (const key of ['SUPPORT_PHONE', 'SUPPORT_HOURS']) {
+    const value = config[key];
+    if (value === undefined || value === null || value === '') continue;
+    const text = stringValue(value).trim();
+    if (text.length > 120 || /[\r\n\u0000-\u001f]/.test(text)) {
+      errors.push(`${key} must be a single line of at most 120 characters`);
+    }
+  }
+
   // The help-centre articles start life as a review draft, so the guidance
   // banner is shown by default. A college that has approved the wording sets
   // this to "false" to hide it. Strictly validated when present so a typo

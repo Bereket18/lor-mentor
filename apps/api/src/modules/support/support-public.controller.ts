@@ -21,9 +21,20 @@ export class SupportPublicController {
 
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Get('info')
-  info(): { supportEmail: string | null; draftBanner: boolean } {
+  info(): {
+    supportEmail: string | null;
+    supportPhone: string | null;
+    supportHours: string | null;
+    draftBanner: boolean;
+  } {
     const supportEmail = (
       this.config.get<string>('SUPPORT_EMAIL') ?? ''
+    ).trim();
+    const supportPhone = (
+      this.config.get<string>('SUPPORT_PHONE') ?? ''
+    ).trim();
+    const supportHours = (
+      this.config.get<string>('SUPPORT_HOURS') ?? ''
     ).trim();
     // The draft banner is on unless the operator explicitly turns it off, so
     // an unset value keeps the safe default rather than hiding the review
@@ -36,6 +47,8 @@ export class SupportPublicController {
 
     return {
       supportEmail: supportEmail || null,
+      supportPhone: supportPhone || null,
+      supportHours: supportHours || null,
       draftBanner,
     };
   }

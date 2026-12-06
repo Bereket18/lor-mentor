@@ -18,6 +18,7 @@ import { UserThrottlerGuard } from '../../common/guards/user-throttler.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuditAdmin } from '../../common/decorators/audit.decorator';
+import { NoStoreInterceptor } from '../../common/interceptors/no-store.interceptor';
 import type { RequestUser } from '../../common/types/request-user';
 import { SupportService } from './support.service';
 import { SupportAttachmentsService } from './support-attachments.service';
@@ -42,6 +43,7 @@ import {
  * requires a role. Internal notes are served solely from these routes.
  */
 @Controller('admin/support')
+@UseInterceptors(NoStoreInterceptor)
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('ADMIN', 'SUPER_ADMIN')
 export class AdminSupportController {

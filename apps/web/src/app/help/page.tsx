@@ -27,7 +27,8 @@ export const metadata: Metadata = {
 };
 
 export default async function PublicHelpPage() {
-  const { supportEmail, draftBanner } = await getSupportPublicInfo();
+  const { supportEmail, supportPhone, supportHours, draftBanner } =
+    await getSupportPublicInfo();
 
   return (
     <div className="min-h-screen bg-base">
@@ -139,6 +140,32 @@ export default async function PublicHelpPage() {
                   The college has not published a support email address yet.
                   Sign in and open a ticket and the college will reply in the
                   app and by email.
+                </p>
+              )}
+
+              {supportPhone && (
+                <p className="mt-3 text-sm text-secondary">
+                  Phone the college at{" "}
+                  <a
+                    href={`tel:${supportPhone.replace(/[^+0-9]/g, "")}`}
+                    className="font-semibold break-words"
+                    style={{ color: "var(--teal-text)" }}
+                  >
+                    {supportPhone}
+                  </a>
+                  .
+                </p>
+              )}
+
+              {supportHours && (
+                <p className="mt-2 text-sm text-secondary">
+                  Office hours: {supportHours}
+                </p>
+              )}
+
+              {!supportEmail && !supportPhone && (
+                <p className="mt-2 text-xs text-secondary">
+                  You can also ask the college office in person.
                 </p>
               )}
 
