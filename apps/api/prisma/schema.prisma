@@ -30,6 +30,16 @@ enum SubscriptionStatus {
   CANCELLED
 }
 
+/**
+ * Why a subscription reminder was sent. The unique key
+ * (subscriptionId, kind, endDate) makes the daily reminder job idempotent and
+ * lets a renewal - which moves endDate - legitimately produce new reminders.
+ */
+enum SubscriptionReminderKind {
+  EXPIRING_7D
+  EXPIRING_1D
+}
+
 enum PaymentStatus {
   PENDING
   APPROVED
@@ -68,6 +78,10 @@ enum NotificationType {
   PAYMENT_REJECTED
   PAYMENT_REVERSED
   SUBSCRIPTION_EXPIRING
+  // Separate values so the two reminder moments are distinguishable in the
+  // in-app list and in tests; SUBSCRIPTION_EXPIRING is kept for old rows.
+  SUBSCRIPTION_EXPIRING_7D
+  SUBSCRIPTION_EXPIRING_1D
   SUBSCRIPTION_EXPIRED
   NEW_CONTENT
   NEW_ANNOUNCEMENT
@@ -406,9 +420,28 @@ model Subscription {
   createdAt DateTime           @default(now())
   updatedAt DateTime           @updatedAt
 
-  user     User             @relation(fields: [userId], references: [id])
-  plan     SubscriptionPlan @relation(fields: [planId], references: [id])
-  payments Payment[]
+  user         User                      @relation(fields: [userId], references: [id])
+  plan         SubscriptionPlan          @relation(fields: [planId], references: [id])
+  payments     Payment[]
+  reminderLogs SubscriptionReminderLog[]
+}
+
+/**
+ * One row per reminder actually sent. The unique key is the dedupe mechanism:
+ * a second instance, a retried job or a repeated run in the same minute cannot
+ * send the same reminder twice for the same subscription end date.
+ */
+model SubscriptionReminderLog {
+  id             String                   @id @default(cuid())
+  subscriptionId String
+  kind           SubscriptionReminderKind
+  endDate        DateTime
+  createdAt      DateTime                 @default(now())
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([subscriptionId, kind, endDate])
+  @@index([createdAt])
 }
 
 model Payment {

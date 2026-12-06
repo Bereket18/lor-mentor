@@ -1,7 +1,4 @@
-import {
-  HttpException,
-  ServiceUnavailableException,
-} from '@nestjs/common';
+import { HttpException, ServiceUnavailableException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { Prisma, PrismaClient } from '@prisma/client';
 import type { PaymentStatus } from '@prisma/client';
@@ -21,7 +18,7 @@ import type { ReceiptVerifierService } from './receipt-verifier.service';
  *
  * Every combination of
  *   6 row statuses  ×  5 Chapa verify outcomes  ×  4 entry points  ×  5 interferences
- * =  600 combinations
+ * =  750 combinations
  * is driven through the real `ChapaService`/`PaymentsService` and the real
  * database, then one invariant is asserted:
  *
@@ -39,7 +36,7 @@ import type { ReceiptVerifierService } from './receipt-verifier.service';
  *                    leaves no review flag behind;
  *   - not paid     → the gateway never creates an approval.
  *
- * The spec is deliberately table-driven in a single `it`: it runs all 600 and
+ * The spec is deliberately table-driven in a single `it`: it runs all 750 and
  * reports the number that ran, so a regression names the exact combination.
  *
  * Like the concurrency suite, it is skipped unless a test database is given via
@@ -71,7 +68,13 @@ const OUTCOMES = [
   'unreachable',
 ] as const;
 
-const ENTRY_POINTS = ['webhook', 'callback', 'verify', 'lazy'] as const;
+const ENTRY_POINTS = [
+  'webhook',
+  'callback',
+  'verify',
+  'lazy',
+  'reconciliation',
+] as const;
 
 const INTERFERENCES = [
   'none',
@@ -86,10 +89,13 @@ type Entry = (typeof ENTRY_POINTS)[number];
 type Interference = (typeof INTERFERENCES)[number];
 
 const TOTAL_COMBOS =
-  STATUSES.length * OUTCOMES.length * ENTRY_POINTS.length * INTERFERENCES.length;
+  STATUSES.length *
+  OUTCOMES.length *
+  ENTRY_POINTS.length *
+  INTERFERENCES.length;
 
 describeWithDb('Gateway-money matrix (real Postgres)', () => {
-  jest.setTimeout(600000);
+  jest.setTimeout(900000);
 
   const dbUrl = matrixDbUrl as string;
   const WEBHOOK_SECRET = 'matrix-webhook-secret';
@@ -267,8 +273,7 @@ describeWithDb('Gateway-money matrix (real Postgres)', () => {
         ? {
             ok: false,
             status: 404,
-            json: () =>
-              Promise.resolve({ status: 'failed', data: null }),
+            json: () => Promise.resolve({ status: 'failed', data: null }),
           }
         : {
             ok: true,
@@ -286,7 +291,8 @@ describeWithDb('Gateway-money matrix (real Postgres)', () => {
               }),
           };
     jest.spyOn(global, 'fetch').mockImplementation((url) => {
-      const u = String(url);
+      const u =
+        typeof url === 'string' ? url : url instanceof URL ? url.href : url.url;
       if (u.includes('/transaction/verify/')) {
         return Promise.resolve(notPaid as unknown as Response);
       }
@@ -334,6 +340,13 @@ describeWithDb('Gateway-money matrix (real Postgres)', () => {
           const outcome = await chapa.resolveChapaMoney(txRef);
           return { transient: outcome.kind === 'RETRY' };
         }
+        case 'reconciliation': {
+          // The scheduled sweep must produce exactly the same outcome
+          // vocabulary and side effects as lazy resolution: it calls the same
+          // verify function and hands the answer to the same decision path.
+          const outcome = await chapa.reconcileChapaMoney(txRef);
+          return { transient: outcome.kind === 'RETRY' };
+        }
       }
     } catch (err) {
       return { transient: isTransient(err) };
@@ -352,7 +365,9 @@ describeWithDb('Gateway-money matrix (real Postgres)', () => {
           .reject(paymentId, adminId, 'matrix interference')
           .catch(() => undefined);
       case 'concurrent_cancel':
-        return payments.cancelOwn(paymentId, requesterId).catch(() => undefined);
+        return payments
+          .cancelOwn(paymentId, requesterId)
+          .catch(() => undefined);
       case 'concurrent_approve':
         return payments
           .finalizeApproval(paymentId, {
@@ -428,7 +443,9 @@ describeWithDb('Gateway-money matrix (real Postgres)', () => {
 
             // The verify endpoint trusts an APPROVED row and never calls the
             // gateway; every other entry point always does.
-            const gatewayCalled = !(entry === 'verify' && status === 'APPROVED');
+            const gatewayCalled = !(
+              entry === 'verify' && status === 'APPROVED'
+            );
 
             const verifiedMoney =
               outcome === 'exact' ||
@@ -472,7 +489,10 @@ describeWithDb('Gateway-money matrix (real Postgres)', () => {
             // 4. Unreachable is the only transient case, and it leaves no
             //    review flag behind (no money evidence exists).
             if (gatewayCalled && outcome === 'unreachable') {
-              b(result.transient, 'unreachable did not report a transient retry');
+              b(
+                result.transient,
+                'unreachable did not report a transient retry',
+              );
               b(
                 !eventTypes.has('CHAPA_VERIFY_MISMATCH'),
                 'unreachable flagged a mismatch',
@@ -515,7 +535,8 @@ describeWithDb('Gateway-money matrix (real Postgres)', () => {
     );
     expect(ran).toBe(TOTAL_COMBOS);
     expect(
-      failures.slice(0, 25).join('\n') + (failures.length > 25 ? `\n…and ${failures.length - 25} more` : ''),
+      failures.slice(0, 25).join('\n') +
+        (failures.length > 25 ? `\n…and ${failures.length - 25} more` : ''),
     ).toBe('');
   });
 });

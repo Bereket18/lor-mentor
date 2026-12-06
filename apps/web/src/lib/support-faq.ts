@@ -95,6 +95,26 @@ export const SUPPORT_FAQ_ARTICLES: FaqArticle[] = [
     keywords: ["cancel", "expired", "checkout", "chapa", "started"],
   },
   {
+    id: "renew-before-expiry",
+    category: "PAYMENT",
+    question: "Can I renew before my current subscription ends?",
+    answer: [
+      "Yes. A renewal can be started in the last days before your current plan ends (the exact window is set by the college). Until then the system asks you to wait, so you cannot pay twice by mistake.",
+      "Renewing early does not lose any days: the new period is added to your existing end date, not to the day you pay. If the payment is made after the subscription has already ended, the new period starts from the day it is approved.",
+    ],
+    keywords: ["renew", "renewal", "extend", "before", "expiry", "early", "end date"],
+  },
+  {
+    id: "subscription-expired",
+    category: "PAYMENT",
+    question: "My subscription has expired. What happens to my account?",
+    answer: [
+      "When the end date passes, the subscription is marked EXPIRED and course materials are locked. Your account and history are kept - nothing is deleted.",
+      "You will receive a reminder before the end date and a notice when it lapses. To regain access, start a new payment from the pricing page; it follows the same approval rules as the first subscription.",
+    ],
+    keywords: ["expired", "lapsed", "locked", "reminder", "renew"],
+  },
+  {
     id: "one-payment-at-a-time",
     category: "PAYMENT",
     question: "Why can I not start a new payment?",

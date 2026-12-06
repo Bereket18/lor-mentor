@@ -241,8 +241,24 @@ the host. Do not add `requirepass` without changing the client code.
 | `CHAPA_BASE_URL` | Chapa API base | O | S | `https://api.chapa.co/v1` | Same |
 | `CHAPA_SECRET_KEY` | API secret | C (all-or-nothing) | S | Chapa dashboard → Settings → API | **Test key vs live key** |
 | `CHAPA_WEBHOOK_SECRET` | HMAC secret for webhook signatures | C (all-or-nothing) | S | Chapa dashboard → Webhooks | **Test vs live** |
+| `CHAPA_RETRY_WINDOW_MINUTES` | How long an unpaid checkout stays resumable (default 60) | O | S | Match the Chapa dashboard's checkout/retry timeout | Same |
+| `CHAPA_TIMEOUT_MS` | Per-call Chapa timeout in milliseconds (default 15000) | O | S | Your policy | Same |
+| `RENEWAL_WINDOW_DAYS` | How many days before `endDate` an ACTIVE subscription may start a renewal (default 14, integer 1-90) | O | S | Your policy | Same |
+| `PAYMENTS_RECONCILIATION_ENABLED` | `true`/`false`; every 10 minutes verify old PENDING and recently closed Chapa checkouts. Default `false` | O | S | Enable after the go-live check in [40-PAYMENTS.md](40-PAYMENTS.md) | Same |
+| `SUBSCRIPTION_SWEEPER_ENABLED` | `true`/`false`; hourly move lapsed ACTIVE subscriptions to `EXPIRED`. Default `false` | O | S | Enable at go-live | Same |
+| `SUBSCRIPTION_REMINDERS_ENABLED` | `true`/`false`; daily 08:00 Africa/Addis_Ababa 7-day and 1-day reminders. Default `false` | O | S | Enable at go-live | Same |
 
 Test keys are prefixed `CHASECK_TEST-`; live keys are `CHASECK-`.
+
+The three flags above are strict: only the literal `true` (case-insensitive)
+enables a job, and each job is a separate in-process timer with its own
+`pg_try_advisory_xact_lock` key, so running two API instances still produces one
+runner. No external scheduler or worker is required. Logs carry counts only.
+Reconciliation never writes a status itself: it calls the same verify function
+and decision path as the webhook/callback, so an unreachable Chapa leaves every
+row untouched. The expiry sweep and reminder job send mail through the
+`subscription-mail` BullMQ queue, which retries transient SMTP failures; a
+missing address is skipped, not retried.
 
 ### Receipt verification
 

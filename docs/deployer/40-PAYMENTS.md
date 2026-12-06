@@ -414,10 +414,10 @@ never reported as a transient retry.* It is enforced by an exhaustive
 table-driven test on a real disposable PostgreSQL database
 (`apps/api/src/modules/payments/payments.gateway.matrix.spec.ts`): 6 row
 statuses × 5 verify outcomes (exact, underpaid, currency mismatch, not paid,
-unreachable) × 4 entry points (webhook, callback, verify, lazy) × 5
-interferences (none, redelivery, concurrent reject/cancel/approve) = **600
-combinations**, asserted in one pass and reported as
-`gateway-money matrix: ran 600/600 combinations`. It runs only when
+unreachable) × 5 entry points (webhook, callback, verify, lazy, scheduled
+reconciliation) × 5 interferences (none, redelivery, concurrent
+reject/cancel/approve) = **750 combinations**, asserted in one pass and reported
+as `gateway-money matrix: ran 750/750 combinations`. It runs only when
 `PAYMENTS_RACE_DATABASE_URL` points at a disposable database with migrations
 applied (or `CI=true` + `DATABASE_URL`), so it can never touch production data.
 
@@ -533,8 +533,65 @@ with `tsc --noEmit` and the Playwright unit config.
 | `CHAPA_SECRET_KEY` | `.env.production` | **yes** |
 | `CHAPA_WEBHOOK_SECRET` | `.env.production` | **yes** |
 | `CHAPA_RETRY_WINDOW_MINUTES` | `.env.production` (default 60) | no |
+| `CHAPA_TIMEOUT_MS` | `.env.production` (default 15000) | no |
+| `RENEWAL_WINDOW_DAYS` | `.env.production` (default 14) | no |
+| `PAYMENTS_RECONCILIATION_ENABLED` | `.env.production` (default `false`) | no |
+| `SUBSCRIPTION_SWEEPER_ENABLED` | `.env.production` (default `false`) | no |
+| `SUBSCRIPTION_REMINDERS_ENABLED` | `.env.production` (default `false`) | no |
 | `API_PUBLIC_URL` / `WEB_PUBLIC_URL` | `.env.production` (build webhook/return URLs) | no |
 | Settlement bank account | **Chapa dashboard** (not the app) | — |
+
+### 1.10 Scheduled payment and subscription jobs
+
+Three independent jobs run inside the API process. Each has a strict flag
+(only the literal `true` enables it), its own interval and its own
+`pg_try_advisory_xact_lock` key, so two API instances still produce one runner
+per tick and a disabled job costs nothing. No cron entry, external worker or
+scheduler package is involved.
+
+| Job | Flag | Cadence | Work |
+|---|---|---|---|
+| Chapa reconciliation | `PAYMENTS_RECONCILIATION_ENABLED` | Every 10 min | Verify `PENDING` checkouts older than 5 min and `EXPIRED`/`CANCELLED` checkouts updated in the last 72 h, at most 25 per pass |
+| Expiry sweep | `SUBSCRIPTION_SWEEPER_ENABLED` | Hourly | Move `ACTIVE` subscriptions whose `endDate` has passed to `EXPIRED`; write the audit row, in-app notice and queued email |
+| Renewal reminders | `SUBSCRIPTION_REMINDERS_ENABLED` | Daily, 08:00 `Africa/Addis_Ababa` | Send the 7-day and 1-day notice for `ACTIVE` subscriptions |
+
+**Reconciliation never writes a payment status itself.** It calls the same
+verify function and the same `processVerifiedGatewayPayment` decision path as
+the webhook, callback, verify endpoint and lazy resolution. Counts are logged and
+the only outcomes are the six above; an unreachable Chapa leaves rows untouched
+for the next pass and is counted as `retry`. Because it runs inside its
+advisory-lock transaction, the transaction timeout bounds a slow batch; the next
+tick picks up the remainder. Enable it only after `CHAPA_TIMEOUT_MS` and the
+webhook are known good.
+
+**The expiry sweep is idempotent by a guarded update.** Each row is claimed with
+`UPDATE ... WHERE status = 'ACTIVE' AND endDate <= now`, so a second instance, a
+retried tick or a subscription whose end date was extended matches zero rows and
+is skipped. A later end date is never touched. The in-app notification is
+`SUBSCRIPTION_EXPIRED`; the email is queued, not sent inline, so an SMTP outage
+does not roll back the expiry.
+
+**Reminders are deduplicated in the database.** `SubscriptionReminderLog` has a
+unique key on `(subscriptionId, kind, endDate)`. Re-running the job, restarting
+the API or running two instances cannot send the same notice twice; a renewal
+moves `endDate`, which deliberately makes the subscription eligible for a fresh
+pair of reminders. The in-app types are `SUBSCRIPTION_EXPIRING_7D` and
+`SUBSCRIPTION_EXPIRING_1D`.
+
+**Renewal window.** `RENEWAL_WINDOW_DAYS` (default 14, integer 1-90) controls
+how early a student may start a renewal while the subscription is still
+`ACTIVE`. Before the window opens, a second payment is refused; inside it, a
+renewal is allowed. Approval always extends from the existing `endDate`
+(`activateSubscription`), so renewing early never shortens the paid period. The
+existing one-`PENDING`-payment-per-user rule is unchanged.
+
+To verify locally, point `PAYMENTS_RACE_DATABASE_URL` at a **disposable**
+database, apply migrations, and run
+`payments-scheduled.jobs.spec.ts` (pure clock tests) plus
+`payments-scheduled.db.spec.ts` (real lock, uniqueness and two-instance
+single-runner tests). The gateway matrix above includes the reconciliation entry
+point, so its 750 combinations also prove the sweep cannot produce an outcome
+the decision function does not allow.
 
 ---
 

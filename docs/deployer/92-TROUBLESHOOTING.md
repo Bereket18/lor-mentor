@@ -113,6 +113,10 @@ that never became healthy, or DNS/TLS not being ready yet.
 | BOA receipt needs manual review every time | BOA receipts do not expose a receiver account | Expected behaviour; approve manually |
 | Bank reference is rejected as invalid | Wrong reference format, or the receipt is not yet visible at the bank | Ask the student for the transaction reference from their receipt |
 | Students see the wrong account number | Accounts come from **Admin → Banks**, not the env file | Update `/admin/banks`; `COMPANY_BANK_ACCOUNTS` is only a legacy matching fallback |
+| A student says the payment went through but the subscription did not start | The webhook/callback was missed; reconciliation is disabled or has not run yet | Check `PAYMENTS_RECONCILIATION_ENABLED=true` and look for `payments_reconciliation examined=...` in the API log (counts only). Reconciliation verifies old `PENDING` and recently closed checkouts and goes through the same approval path; never approve the row by hand first |
+| A subscription is still `ACTIVE` after its end date | `SUBSCRIPTION_SWEEPER_ENABLED` is unset/false, the API was down, or another instance held the lock | Set the flag to `true`, confirm the API is healthy, and look for `subscriptions_expired count=...`; the job is idempotent and safe to trigger by restarting the API |
+| No 7-day/1-day reminder email arrived | `SUBSCRIPTION_REMINDERS_ENABLED` is unset/false, the job ran outside 08:00 `Africa/Addis_Ababa`, or the notice was already sent for that `endDate` | Check the flag and the clock; `SubscriptionReminderLog` shows what was already sent. A renewal changes `endDate` and legitimately produces new reminders |
+| A student cannot renew although the subscription is still active | They are outside `RENEWAL_WINDOW_DAYS` (default 14) before `endDate` | Expect the 403/400 message until the window opens; adjust `RENEWAL_WINDOW_DAYS` only as a deliberate policy change |
 
 Full payment lifecycle, including the two rails and their test steps:
 [40-PAYMENTS.md](40-PAYMENTS.md).

@@ -23,6 +23,11 @@ import { PaymentStateMachine } from './payment-state-machine';
 import { PaymentEventType } from './payment-event.types';
 import { addMonthsUtc } from './date-math';
 import { formatETB, toDecimal } from './money';
+import {
+  DAY_MS,
+  DEFAULT_RENEWAL_WINDOW_DAYS,
+  RENEWAL_WINDOW_MAX_DAYS,
+} from './payments-scheduled.constants';
 import { assertValidImageFile } from '../../common/utils/image-magic-bytes';
 import {
   extractLegacyCbeLinkDigits,
@@ -1362,19 +1367,33 @@ export class PaymentsService {
     );
   }
 
+  /** Renewal window in days; validated at boot, default 14. */
+  private renewalWindowDays(): number {
+    const raw = Number(this.config.get<string>('RENEWAL_WINDOW_DAYS') ?? '');
+    return Number.isInteger(raw) && raw >= 1 && raw <= RENEWAL_WINDOW_MAX_DAYS
+      ? raw
+      : DEFAULT_RENEWAL_WINDOW_DAYS;
+  }
+
   /**
-   * Guard against paying twice: if the user already has an ACTIVE subscription
-   * that hasn't expired, block a new payment. They can renew once it lapses.
-   * Shared by the manual and Chapa entry points.
+   * Guard against paying twice. An ACTIVE subscription blocks a new payment
+   * until its last `RENEWAL_WINDOW_DAYS` days, when a renewal may be started;
+   * the approval extends from the existing end date (`activateSubscription`),
+   * so renewing early never shortens the paid period. Shared by the manual and
+   * Chapa entry points.
    */
   async assertNoActiveSubscription(userId: string) {
     const sub = await this.prisma.subscription.findUnique({
       where: { userId },
       select: { status: true, endDate: true },
     });
-    if (sub?.status === 'ACTIVE' && sub.endDate && sub.endDate > new Date()) {
+    if (sub?.status !== 'ACTIVE' || !sub.endDate) return;
+
+    const windowDays = this.renewalWindowDays();
+    const windowStart = new Date(sub.endDate.getTime() - windowDays * DAY_MS);
+    if (new Date() < windowStart) {
       throw new BadRequestException(
-        'You already have an active subscription. You can renew once it expires.',
+        `You already have an active subscription. You can start a renewal within ${windowDays} days of its end date.`,
       );
     }
   }
@@ -1391,13 +1410,21 @@ export class PaymentsService {
     return this.prisma.$transaction(async (tx) => {
       const payment = await tx.payment.findUnique({
         where: { id: paymentId },
-        select: { id: true, userId: true, status: true, method: true, txRef: true },
+        select: {
+          id: true,
+          userId: true,
+          status: true,
+          method: true,
+          txRef: true,
+        },
       });
       if (!payment || payment.userId !== userId) {
         throw new NotFoundException('Payment not found');
       }
       if (payment.status !== 'PENDING') {
-        throw new BadRequestException('Only a pending payment can be cancelled');
+        throw new BadRequestException(
+          'Only a pending payment can be cancelled',
+        );
       }
       if (payment.method !== 'CHAPA') {
         throw new BadRequestException(
@@ -1511,101 +1538,43 @@ export class PaymentsService {
         // concurrent initialize). The guarded update below only fires for the
         // status we just observed, so a late transition can never overwrite a
         // newer one.
-      const current = await tx.payment.findUnique({
-        where: { id: paymentId },
-        select: { status: true },
-      });
-      if (!current) return null;
-      const late =
-        current.status === 'EXPIRED' || current.status === 'CANCELLED';
-      if (late && !opts.allowExpiredOrCancelled) return null;
-      if (current.status !== 'PENDING' && !late) return null;
-      const fromStatus = current.status as PaymentStatus;
+        const current = await tx.payment.findUnique({
+          where: { id: paymentId },
+          select: { status: true },
+        });
+        if (!current) return null;
+        const late =
+          current.status === 'EXPIRED' || current.status === 'CANCELLED';
+        if (late && !opts.allowExpiredOrCancelled) return null;
+        if (current.status !== 'PENDING' && !late) return null;
+        const fromStatus = current.status as PaymentStatus;
 
-      // Atomically CLAIM the transition through the state machine: guarded
-      // update (WHERE status = fromStatus) + immutable PaymentEvent in the
-      // same transaction. Under READ COMMITTED a second concurrent caller
-      // (Chapa webhook retry while the browser callback also fires) blocks
-      // here, then matches 0 rows and bails — so activation, the
-      // notification, the audit log and the PDF are produced exactly once.
-      // This is the real idempotency guard; the early status checks above are
-      // just a fast path.
-      const won = await this.states.transition(tx, paymentId, {
-        from: [fromStatus],
-        to: 'APPROVED',
-        type: late
-          ? PaymentEventType.PAYMENT_APPROVED_AFTER_EXPIRY
-          : PaymentEventType.PAYMENT_APPROVED,
-        actorId: opts.reviewedBy ?? null,
-        reason: late
-          ? `Chapa verified the exact payment after it was ${fromStatus}`
-          : null,
-        data: {
-          receiptNumber,
-          chapaRef: opts.chapaRef ?? payment.chapaRef,
-          paidAt: now,
-          reviewedBy: opts.reviewedBy ?? null,
-          reviewedAt: now,
-          ...(late ? { recoveredFromStatus: fromStatus } : {}),
-        },
-        meta: {
-          method: payment.method,
-          receiptNumber,
-          auto: !opts.reviewedBy,
-          planName,
-          ...(late ? { recoveredFromStatus: fromStatus } : {}),
-        },
-      });
-      if (!won) {
-        // Lost the race — another transaction already changed this payment.
-        return null;
-      }
-
-      // Serialize subscription activation per user: two different paid
-      // payments for the same user finalized at the same moment must extend
-      // one subscription in sequence, not race the unique userId index.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('payment-activation'), hashtext(${payment.userId}))`;
-
-      const sub = await this.activateSubscription(
-        tx,
-        payment.userId,
-        payment.planId,
-        now,
-        durationMonths,
-      );
-
-      await tx.payment.update({
-        where: { id: paymentId },
-        data: { subscriptionId: sub.id },
-      });
-
-      await tx.notification.create({
-        data: {
-          userId: payment.userId,
-          type: 'PAYMENT_APPROVED',
-          title: 'Payment approved',
-          // Plan names already include the word "subscription" (e.g.
-          // "6-month subscription"), so appending it again produced
-          // "Your 6-month subscription subscription is now active."
-          // Show plan/amount instead - it also tells the student what
-          // they paid for.
-          message: `Your ${planName.trim()}/${Number(payment.amount)} is now active.`,
-          meta: {
-            paymentId,
+        // Atomically CLAIM the transition through the state machine: guarded
+        // update (WHERE status = fromStatus) + immutable PaymentEvent in the
+        // same transaction. Under READ COMMITTED a second concurrent caller
+        // (Chapa webhook retry while the browser callback also fires) blocks
+        // here, then matches 0 rows and bails — so activation, the
+        // notification, the audit log and the PDF are produced exactly once.
+        // This is the real idempotency guard; the early status checks above are
+        // just a fast path.
+        const won = await this.states.transition(tx, paymentId, {
+          from: [fromStatus],
+          to: 'APPROVED',
+          type: late
+            ? PaymentEventType.PAYMENT_APPROVED_AFTER_EXPIRY
+            : PaymentEventType.PAYMENT_APPROVED,
+          actorId: opts.reviewedBy ?? null,
+          reason: late
+            ? `Chapa verified the exact payment after it was ${fromStatus}`
+            : null,
+          data: {
             receiptNumber,
+            chapaRef: opts.chapaRef ?? payment.chapaRef,
+            paidAt: now,
+            reviewedBy: opts.reviewedBy ?? null,
+            reviewedAt: now,
             ...(late ? { recoveredFromStatus: fromStatus } : {}),
           },
-        },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          actorId: opts.reviewedBy ?? payment.userId,
-          action: late
-            ? PaymentEventType.PAYMENT_APPROVED_AFTER_EXPIRY
-            : 'PAYMENT_APPROVED',
-          entityType: 'Payment',
-          entityId: paymentId,
           meta: {
             method: payment.method,
             receiptNumber,
@@ -1613,10 +1582,68 @@ export class PaymentsService {
             planName,
             ...(late ? { recoveredFromStatus: fromStatus } : {}),
           },
-        },
-      });
+        });
+        if (!won) {
+          // Lost the race — another transaction already changed this payment.
+          return null;
+        }
 
-      return { startDate: sub.startDate, endDate: sub.endDate };
+        // Serialize subscription activation per user: two different paid
+        // payments for the same user finalized at the same moment must extend
+        // one subscription in sequence, not race the unique userId index.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('payment-activation'), hashtext(${payment.userId}))`;
+
+        const sub = await this.activateSubscription(
+          tx,
+          payment.userId,
+          payment.planId,
+          now,
+          durationMonths,
+        );
+
+        await tx.payment.update({
+          where: { id: paymentId },
+          data: { subscriptionId: sub.id },
+        });
+
+        await tx.notification.create({
+          data: {
+            userId: payment.userId,
+            type: 'PAYMENT_APPROVED',
+            title: 'Payment approved',
+            // Plan names already include the word "subscription" (e.g.
+            // "6-month subscription"), so appending it again produced
+            // "Your 6-month subscription subscription is now active."
+            // Show plan/amount instead - it also tells the student what
+            // they paid for.
+            message: `Your ${planName.trim()}/${Number(payment.amount)} is now active.`,
+            meta: {
+              paymentId,
+              receiptNumber,
+              ...(late ? { recoveredFromStatus: fromStatus } : {}),
+            },
+          },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            actorId: opts.reviewedBy ?? payment.userId,
+            action: late
+              ? PaymentEventType.PAYMENT_APPROVED_AFTER_EXPIRY
+              : 'PAYMENT_APPROVED',
+            entityType: 'Payment',
+            entityId: paymentId,
+            meta: {
+              method: payment.method,
+              receiptNumber,
+              auto: !opts.reviewedBy,
+              planName,
+              ...(late ? { recoveredFromStatus: fromStatus } : {}),
+            },
+          },
+        });
+
+        return { startDate: sub.startDate, endDate: sub.endDate };
       });
 
       // Claimed: activate the receipt/PDF path below exactly once.
@@ -2152,7 +2179,8 @@ export class PaymentsService {
     try {
       await this.receipts.generate(payment.id, {
         receiptNumber:
-          payment.receiptNumber ?? this.receipts.buildReceiptNumber(payment.id, paidAt),
+          payment.receiptNumber ??
+          this.receipts.buildReceiptNumber(payment.id, paidAt),
         paidAt,
         method: payment.method,
         amount: formatETB(payment.amount ?? payment.plan.priceETB),

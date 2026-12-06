@@ -243,6 +243,92 @@ export class MailService {
   }
 
   /**
+   * A subscription is about to end. Sent by the daily reminder job, once for
+   * each of the 7-day and 1-day moments; the job's reminder log is the dedupe
+   * mechanism, so this method itself does not guard against repeats.
+   */
+  async sendSubscriptionExpiring(input: {
+    to: string;
+    fullName: string;
+    planName: string;
+    endDate: Date;
+    daysLeft: number;
+  }): Promise<void> {
+    const appName = this.config.get<string>('APP_NAME') ?? 'Lor Mentor';
+    const college =
+      this.config.get<string>('COLLEGE_NAME') ?? 'Lorcan Medical College';
+    const name = oneLine(input.fullName);
+    const plan = oneLine(input.planName);
+    const end = input.endDate.toLocaleDateString('en-GB', {
+      timeZone: 'Africa/Addis_Ababa',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+    const when =
+      input.daysLeft === 1 ? 'tomorrow' : `in ${input.daysLeft} days`;
+    const subject = `Your ${appName} subscription ends ${when}`;
+
+    await this.sendMail({
+      to: input.to,
+      subject,
+      text:
+        `Hello ${input.fullName},\n\n` +
+        `Your ${plan} subscription at ${appName} ends ${when} (${end}).\n\n` +
+        `You can renew from the pricing page while your current plan is still active; the new period continues from the existing end date, so you do not lose any days.\n\n` +
+        `${college}`,
+      html: `
+        <div style="font-family:Arial,Helvetica,sans-serif;line-height:1.5;color:#0f172a;max-width:520px">
+          <h2 style="margin:0 0 12px">Your subscription ends ${escapeHtml(when)}</h2>
+          <p>Hello ${escapeHtml(name)},</p>
+          <p>Your <strong>${escapeHtml(plan)}</strong> subscription at ${escapeHtml(appName)} ends ${escapeHtml(when)} (${escapeHtml(end)}).</p>
+          <p>You can renew from the pricing page while the current plan is still active. The new period continues from the existing end date, so you do not lose any days.</p>
+          <p style="font-size:13px;color:#64748b">${escapeHtml(college)}</p>
+        </div>
+      `,
+    });
+  }
+
+  /** A subscription has just lapsed and the expiry sweep moved it to EXPIRED. */
+  async sendSubscriptionExpired(input: {
+    to: string;
+    fullName: string;
+    planName: string;
+    endDate: Date;
+  }): Promise<void> {
+    const appName = this.config.get<string>('APP_NAME') ?? 'Lor Mentor';
+    const college =
+      this.config.get<string>('COLLEGE_NAME') ?? 'Lorcan Medical College';
+    const name = oneLine(input.fullName);
+    const plan = oneLine(input.planName);
+    const end = input.endDate.toLocaleDateString('en-GB', {
+      timeZone: 'Africa/Addis_Ababa',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+
+    await this.sendMail({
+      to: input.to,
+      subject: `Your ${appName} subscription has ended`,
+      text:
+        `Hello ${input.fullName},\n\n` +
+        `Your ${plan} subscription at ${appName} ended on ${end}.\n\n` +
+        `Course materials are locked until you renew. Renewing from the pricing page starts a new period from today.\n\n` +
+        `${college}`,
+      html: `
+        <div style="font-family:Arial,Helvetica,sans-serif;line-height:1.5;color:#0f172a;max-width:520px">
+          <h2 style="margin:0 0 12px">Your subscription has ended</h2>
+          <p>Hello ${escapeHtml(name)},</p>
+          <p>Your <strong>${escapeHtml(plan)}</strong> subscription at ${escapeHtml(appName)} ended on ${escapeHtml(end)}.</p>
+          <p>Course materials are locked until you renew. Renewing from the pricing page starts a new period from today.</p>
+          <p style="font-size:13px;color:#64748b">${escapeHtml(college)}</p>
+        </div>
+      `,
+    });
+  }
+
+  /**
    * Notification to the college's support mailbox that a student opened a
    * ticket, or wrote back on one the college had already answered.
    *
