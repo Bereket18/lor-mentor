@@ -127,7 +127,14 @@ export default async function PricingPage() {
           </div>
         )}
 
-        <p className="text-center text-xs text-muted mt-10">
+        <p className="text-center text-xs text-muted mt-10 max-w-xl mx-auto leading-relaxed">
+          Already have an active plan? You can start a renewal shortly before it
+          ends - the new period continues from your current end date, so no paid
+          days are lost. The payment page tells you when the renewal window
+          opens.
+        </p>
+
+        <p className="text-center text-xs text-muted mt-4">
           Already have an account?{" "}
           <Link href="/login" className="text-accent hover:text-accent-hover">
             Sign in

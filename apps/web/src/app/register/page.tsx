@@ -514,6 +514,17 @@ export default function RegisterPage() {
             </Link>
           </p>
 
+          <p className="text-center text-xs mt-3 text-muted">
+            Having trouble signing in?{" "}
+            <Link
+              href="/help"
+              className="font-semibold transition-colors hover:opacity-80"
+              style={{ color: "#2DD4BF" }}
+            >
+              Read the help centre
+            </Link>
+          </p>
+
           {/* -- Address footer ---------------------------------- */}
           <div className="mt-7 pt-6" style={{ borderTop: "1px solid var(--border-subtle)" }}>
             <p className="text-center text-[11px] font-medium mb-2 text-muted">

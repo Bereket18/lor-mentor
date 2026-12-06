@@ -1,4 +1,5 @@
 import { resolveTrustProxy } from './trust-proxy';
+import { validateSupportUploadDir } from '../modules/support/support-attachments.storage';
 
 /**
  * Fail-fast environment validation. Runs once at boot via ConfigModule.
@@ -21,6 +22,16 @@ function looksLikePlaceholder(value: unknown): boolean {
     /^change[_-]?me/i.test(trimmed) ||
     /^your[_-]/i.test(trimmed)
   );
+}
+
+/** Environment values arrive as unknown; only a string can be an env value. */
+function stringValue(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+/** Strict flag reader: only the literal (case-insensitive) string "true". */
+function flagIsTrue(value: unknown): boolean {
+  return stringValue(value).trim().toLowerCase() === 'true';
 }
 
 // A bare DNS hostname, optionally prefixed with the RFC 6265 dot form. This
@@ -79,7 +90,7 @@ export function validateEnv(
     errors.push(
       error instanceof Error
         ? error.message
-        : 'TRUST_PROXY must be a non-negative integer (number of proxy hops)',
+        : 'TRUST_PROXY must be a non-negative integer (proxy hops) or a comma-separated list of trusted proxy IPs/subnets',
     );
   }
 
@@ -110,6 +121,34 @@ export function validateEnv(
       errors.push(
         'CORS_ORIGIN must list exact origins; wildcards are not allowed',
       );
+    }
+  }
+
+  // How long an unpaid Chapa checkout stays resumable before lazy resolution
+  // may close it. Must match the checkout/retry timeout configured in the
+  // Chapa dashboard; the default (60) is documented there.
+  if (
+    config.CHAPA_RETRY_WINDOW_MINUTES !== undefined &&
+    config.CHAPA_RETRY_WINDOW_MINUTES !== ''
+  ) {
+    const minutes = Number(config.CHAPA_RETRY_WINDOW_MINUTES);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+      errors.push(
+        'CHAPA_RETRY_WINDOW_MINUTES must be an integer between 1 and 1440',
+      );
+    }
+  }
+
+  // How early a student may start a renewal while the current subscription is
+  // still ACTIVE. The approval extends from the existing end date, so this only
+  // controls when the payment may be started, never the subscription length.
+  if (
+    config.RENEWAL_WINDOW_DAYS !== undefined &&
+    config.RENEWAL_WINDOW_DAYS !== ''
+  ) {
+    const days = Number(config.RENEWAL_WINDOW_DAYS);
+    if (!Number.isInteger(days) || days < 1 || days > 90) {
+      errors.push('RENEWAL_WINDOW_DAYS must be an integer between 1 and 90');
     }
   }
 
@@ -155,6 +194,15 @@ export function validateEnv(
             `${key} is required once Chapa is enabled (all Chapa keys must be set together)`,
           );
         }
+      }
+      // Chapa test keys carry "TEST" in the value (CHASECK_TEST-...). A test
+      // key in production cannot take live charges and would make every
+      // verified transaction fail the mode check, so refuse to boot.
+      const chapaSecret = config.CHAPA_SECRET_KEY;
+      if (typeof chapaSecret === 'string' && /test/i.test(chapaSecret)) {
+        errors.push(
+          'CHAPA_SECRET_KEY looks like a Chapa test key; production requires a live key (test keys contain "TEST", e.g. CHASECK_TEST-...)',
+        );
       }
     }
 
@@ -312,6 +360,201 @@ export function validateEnv(
           'RECEIPT_VERIFIER_TIMEOUT_MS must be an integer between 5000 and 120000',
         );
       }
+    }
+  }
+
+  // Optional dedicated support mailbox. When unset, MailService falls back to
+  // SMTP_FROM's address. Validated whenever present so a typo cannot silently
+  // send every ticket notification nowhere.
+  if (typeof config.SUPPORT_EMAIL === 'string' && config.SUPPORT_EMAIL.trim()) {
+    if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(config.SUPPORT_EMAIL.trim())) {
+      errors.push('SUPPORT_EMAIL must be a valid email address');
+    }
+  }
+
+  // The help-centre articles start life as a review draft, so the guidance
+  // banner is shown by default. A college that has approved the wording sets
+  // this to "false" to hide it. Strictly validated when present so a typo
+  // cannot silently change the published help page.
+  {
+    const draftBanner = config.SUPPORT_FAQ_DRAFT_BANNER;
+    if (
+      draftBanner !== undefined &&
+      draftBanner !== null &&
+      draftBanner !== ''
+    ) {
+      const normalized = stringValue(draftBanner).trim().toLowerCase();
+      if (normalized !== 'true' && normalized !== 'false') {
+        errors.push(
+          'SUPPORT_FAQ_DRAFT_BANNER must be either "true" or "false"',
+        );
+      }
+    }
+  }
+
+  // Private directory for support-ticket attachments. Relative paths resolve
+  // against the API working directory and must stay outside any web root.
+  const uploadDirProblem = validateSupportUploadDir(config.SUPPORT_UPLOAD_DIR);
+  if (uploadDirProblem) {
+    errors.push(uploadDirProblem);
+  }
+
+  // Boolean feature flags are strict, defaulting to off. When the email method
+  // is switched on, its hashing pepper is mandatory: a missing pepper would
+  // silently fall back to an unpeppered hash, which is not the reviewed design.
+  for (const key of [
+    'AUTH_GOOGLE_ENABLED',
+    'AUTH_EMAIL_LINK_ENABLED',
+    'SUPPORT_RETENTION_ENABLED',
+    'PAYMENTS_RECONCILIATION_ENABLED',
+    'SUBSCRIPTION_SWEEPER_ENABLED',
+    'SUBSCRIPTION_REMINDERS_ENABLED',
+  ]) {
+    const value = config[key];
+    if (value === undefined || value === null || value === '') continue;
+    const normalized = stringValue(value).trim().toLowerCase();
+    if (normalized !== 'true' && normalized !== 'false') {
+      errors.push(`${key} must be either "true" or "false"`);
+    }
+  }
+
+  const emailLinkEnabled = flagIsTrue(config.AUTH_EMAIL_LINK_ENABLED);
+  if (emailLinkEnabled) {
+    for (const key of [
+      'AUTH_CODE_PEPPER',
+      'AUTH_RATE_KEY_SECRET',
+      'AUTH_TRANSIENT_ENCRYPTION_KEY',
+    ]) {
+      const value = config[key];
+      if (typeof value !== 'string' || value.trim().length < 32) {
+        errors.push(
+          `${key} must be at least 32 characters when AUTH_EMAIL_LINK_ENABLED is true`,
+        );
+      } else if (looksLikePlaceholder(value)) {
+        errors.push(
+          `${key} must not use a placeholder when AUTH_EMAIL_LINK_ENABLED is true`,
+        );
+      }
+    }
+
+    // Each secret has a different job: pepper binds code hashes, the rate key
+    // keys address HMACs, and the encryption key protects queued mail. Reusing
+    // one value would widen the blast radius of a single leak.
+    const emailSecrets = [
+      'AUTH_CODE_PEPPER',
+      'AUTH_RATE_KEY_SECRET',
+      'AUTH_TRANSIENT_ENCRYPTION_KEY',
+    ].map((key) => stringValue(config[key]).trim());
+    if (new Set(emailSecrets).size !== emailSecrets.length) {
+      errors.push(
+        'AUTH_CODE_PEPPER, AUTH_RATE_KEY_SECRET and AUTH_TRANSIENT_ENCRYPTION_KEY must be independent secrets',
+      );
+    }
+
+    // Mail transport must exist before the flag is advertised (P1-11).
+    // MailService throws only when a send is attempted, and the worker records
+    // that as a delivery failure, so without this a deployment can look
+    // "enabled" while every sign-in email is dropped. Production already
+    // requires these for password reset; this covers every environment.
+    const smtpPort = stringValue(config.SMTP_PORT).trim();
+    if (smtpPort) {
+      const port = Number(smtpPort);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        errors.push('SMTP_PORT must be an integer between 1 and 65535');
+      }
+    }
+    if (!isProd) {
+      for (const key of ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM']) {
+        if (!stringValue(config[key]).trim()) {
+          errors.push(
+            `${key} is required when AUTH_EMAIL_LINK_ENABLED is true; the sign-in worker must be able to send mail`,
+          );
+        }
+      }
+    }
+  }
+
+  // Google sign-in is implemented (Phase 3). When it is switched on, its OIDC
+  // client credentials and the key that seals OAuth transactions must exist:
+  // without them the routes would advertise a method that cannot complete.
+  if (flagIsTrue(config.AUTH_GOOGLE_ENABLED)) {
+    for (const key of ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']) {
+      const value = config[key];
+      if (typeof value !== 'string' || !value.trim()) {
+        errors.push(`${key} is required when AUTH_GOOGLE_ENABLED is true`);
+      } else if (looksLikePlaceholder(value)) {
+        errors.push(
+          `${key} must not use a placeholder when AUTH_GOOGLE_ENABLED is true`,
+        );
+      }
+    }
+
+    const transientKey = stringValue(
+      config.AUTH_TRANSIENT_ENCRYPTION_KEY,
+    ).trim();
+    if (transientKey.length < 32) {
+      errors.push(
+        'AUTH_TRANSIENT_ENCRYPTION_KEY must be at least 32 characters when AUTH_GOOGLE_ENABLED is true',
+      );
+    } else if (looksLikePlaceholder(transientKey)) {
+      errors.push(
+        'AUTH_TRANSIENT_ENCRYPTION_KEY must not use a placeholder when AUTH_GOOGLE_ENABLED is true',
+      );
+    }
+
+    // The redirect URI is optional (it is derived from WEB_PUBLIC_URL), but an
+    // explicit value must be an absolute URL and must be HTTPS in production:
+    // it is where Google returns the authorization code.
+    const redirectUri = stringValue(config.GOOGLE_REDIRECT_URI).trim();
+    if (redirectUri) {
+      let parsed: URL | null = null;
+      try {
+        parsed = new URL(redirectUri);
+      } catch {
+        errors.push('GOOGLE_REDIRECT_URI must be an absolute URL');
+      }
+      if (parsed) {
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          errors.push('GOOGLE_REDIRECT_URI must use http or https');
+        } else if (isProd && parsed.protocol !== 'https:') {
+          errors.push('GOOGLE_REDIRECT_URI must use https in production');
+        }
+      }
+
+      // In production the callback must be the app's own URL. Google matches
+      // the redirect URI exactly, so a value that disagrees with WEB_PUBLIC_URL
+      // would send the browser to a host the app does not serve — a failure
+      // that only shows up mid-sign-in, on the one flow that must not break.
+      if (isProd) {
+        const webPublicUrl = stringValue(config.WEB_PUBLIC_URL)
+          .trim()
+          .replace(/\/+$/, '');
+        if (webPublicUrl) {
+          const expected = `${webPublicUrl}/auth/google/callback`;
+          if (redirectUri.replace(/\/+$/, '') !== expected) {
+            errors.push(
+              `GOOGLE_REDIRECT_URI must equal ${expected} in production`,
+            );
+          }
+        }
+      }
+    }
+
+    // Optional domain restriction. The address is verified before it is
+    // checked, and the check lives in the OIDC client, but a malformed value
+    // here would silently lock everyone out, so reject it at boot.
+    const allowedDomain = stringValue(config.AUTH_GOOGLE_ALLOWED_DOMAIN)
+      .trim()
+      .replace(/^@/, '');
+    if (
+      allowedDomain &&
+      !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i.test(
+        allowedDomain,
+      )
+    ) {
+      errors.push(
+        'AUTH_GOOGLE_ALLOWED_DOMAIN must be a bare domain such as example.com',
+      );
     }
   }
 

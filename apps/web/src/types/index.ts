@@ -62,13 +62,18 @@ export interface Course {
 
 // -- Full profile (GET /users/me/full) ------------------------
 export type SubscriptionStatus = "PENDING" | "ACTIVE" | "EXPIRED" | "CANCELLED";
-export type PaymentStatus = "PENDING" | "APPROVED" | "REJECTED";
+export type PaymentStatus = "PENDING" | "APPROVED" | "REJECTED" | "REVERSED" | "EXPIRED" | "CANCELLED";
 
 export interface ProfilePayment {
   id: string;
   status: PaymentStatus;
+  method?: "MANUAL" | "CHAPA";
   createdAt: string;
   rejectionReason?: string | null;
+  /** Gateway reference of an online checkout; used to poll its confirmation. */
+  txRef?: string | null;
+  /** Chapa's reference id, used for the permanent gateway receipt link. */
+  chapaRef?: string | null;
   plan?: { name: string; priceETB: string | number } | null;
 }
 
@@ -81,6 +86,10 @@ export interface FullProfile {
   phoneNumber: string | null;
   isActive: boolean;
   isEmailVerified: boolean;
+  /** False only while the account has no usable password (e.g. Google-only). */
+  passwordLoginEnabled: boolean;
+  /** Providers linked to this account. The subject is never sent to the browser. */
+  authIdentities: { provider: "GOOGLE"; createdAt: string }[];
   createdAt: string;
   department?: { id: string; name: string } | null;
   academicYear?: {

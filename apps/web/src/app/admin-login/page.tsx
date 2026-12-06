@@ -179,6 +179,13 @@ export default function AdminLoginPage() {
             Use the regular login
           </Link>
         </p>
+
+        <p className="text-xs text-muted text-center mt-3">
+          Can&apos;t sign in?{" "}
+          <Link href="/help" className="text-accent hover:text-accent-hover">
+            Read the help centre
+          </Link>
+        </p>
       </div>
     </div>
   );

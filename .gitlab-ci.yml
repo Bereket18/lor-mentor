@@ -100,8 +100,10 @@ api:e2e:
     REDIS_HOST: redis
     REDIS_PORT: "6379"
   script:
-    # Same fresh-database proof as api:test. The e2e spec mocks Prisma and
-    # Redis, so this is the only part of the job that touches the real schema.
+    # Same fresh-database proof as api:test. app.e2e-spec mocks Prisma and
+    # Redis; support-auth.e2e-spec is a real-HTTP authorisation matrix that
+    # runs against THIS service database (it recognises the CI database name
+    # `lor_mentor_ci` as disposable) and cleans up only the rows it created.
     - (cd apps/api && npx prisma generate && npx prisma migrate deploy)
     - (cd apps/api && npm run test:e2e)
 
@@ -194,11 +196,39 @@ verifier:test:
     - python test_cbe_links.py
     - python test_security.py
 
+# ── Report-only job triggers ───────────────────────────────────────
+# The jobs below are allow_failure, so they can never block a merge. An MR runs
+# them only when it touches something they actually test; `main` and manual web
+# pipelines still run all of them, and an MR that edits this file runs them on
+# itself. Hard gates above carry no such condition and run on every MR.
+.heavy_paths: &heavy_paths
+  - "Dockerfile*"
+  - "**/Dockerfile*"
+  - ".dockerignore"
+  - "**/.dockerignore"
+  - "package.json"
+  - "**/package.json"
+  - "package-lock.json"
+  - "prisma/**"
+  - "apps/api/prisma/**"
+  - "docker-compose*.yml"
+  - "docker-compose*.yaml"
+  - "deploy/**"
+  - "services/receipt-verifier/**"
+  - ".gitlab-ci.yml"
+
+.heavy_rules: &heavy_rules
+  - if: $CI_COMMIT_BRANCH == "main"
+  - if: $CI_PIPELINE_SOURCE == "web"
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    changes: *heavy_paths
+
 # ── Dependency audit (report-only) ─────────────────────────────────
 audit:npm:
   extends: .node
   stage: security
   allow_failure: true
+  rules: *heavy_rules
   script:
     - |
       status=0
@@ -225,6 +255,7 @@ docker-build-api:
   extends: .docker
   stage: docker
   allow_failure: true
+  rules: *heavy_rules
   script:
     - docker build -f apps/api/Dockerfile -t lor-mentor-api:ci .
 
@@ -232,6 +263,7 @@ docker-build-web:
   extends: .docker
   stage: docker
   allow_failure: true
+  rules: *heavy_rules
   script:
     - docker build
       --build-arg NEXT_PUBLIC_API_URL=https://api.example.com
@@ -241,6 +273,7 @@ docker-build-verifier:
   extends: .docker
   stage: docker
   allow_failure: true
+  rules: *heavy_rules
   script:
     # Context MUST be the service directory, matching docker-compose.prod.yml
     # (`context: ./services/receipt-verifier`). The Dockerfile's COPY paths are
@@ -256,6 +289,7 @@ compose-config:
   stage: docker
   image: docker:27
   allow_failure: true
+  rules: *heavy_rules
   before_script:
     - apk add --no-cache docker-cli-compose
   script:
@@ -286,6 +320,7 @@ nginx-syntax:
     name: nginx:1.27-alpine
     entrypoint: [""]
   allow_failure: true
+  rules: *heavy_rules
   before_script:
     - apk add --no-cache bash openssl
   script:
@@ -300,6 +335,7 @@ trivy:
     name: aquasec/trivy:0.76.1
     entrypoint: [""]
   allow_failure: true
+  rules: *heavy_rules
   services:
     - docker:27-dind
   variables:

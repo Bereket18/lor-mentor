@@ -1,29 +1,48 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Loader2, User, Mail, Phone, ShieldCheck, ShieldAlert, CalendarDays,
   Building2, GraduationCap, CreditCard, BookOpen, ArrowRight, Layers,
-  Download,
+  Download, ExternalLink, CircleHelp,
   KeyRound,
+  Link2,
+  Unlink,
 } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import api from "@/lib/api";
+import { authErrorMessage, GOOGLE_LINK_MARKER, getAuthMethods, startGoogleLink, unlinkGoogle } from "@/lib/auth-passwordless";
+import { formatDisplayDate } from "@/lib/dates";
+import { chapaReceiptUrl } from "@/lib/chapa-receipt";
+import { newPaymentTicketHref, shouldOfferPaymentSupport } from "@/lib/support";
+import { ConfirmationEndStateMessage } from "@/components/payment/confirmation-end-state";
 import type { FullProfile } from "@/types";
 
 import { toast } from "sonner";
 
-function formatDate(value?: string | null) {
-  if (!value) return "—";
-  try {
-    return new Date(value).toLocaleDateString(undefined, {
-      year: "numeric", month: "short", day: "numeric",
-    });
-  } catch {
-    return "—";
-  }
+/** Browser-facing state of one online payment (GET /payments/chapa/verify). */
+interface VerifyState {
+  paymentId?: string | null;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "REVERSED" | "EXPIRED" | "CANCELLED";
+  receiptNumber?: string | null;
+  /** The money is confirmed but the payment is not approved yet. */
+  confirmationPending?: boolean;
+  message?: string | null;
 }
+
+const CONFIRMATION_PENDING_FALLBACK =
+  "We have your payment, but the confirmation is still being processed. Please wait and do not pay again — your access activates automatically.";
+
+// The verify endpoint is capped at 10 requests/minute per client (it re-checks
+// every call with Chapa), so keep the poll slow and short: 15s apart for about
+// five minutes is under the limit even with two unresolved checkouts.
+const POLL_INTERVAL_MS = 15_000;
+const POLL_LIMIT = 20;
+
+// Subscription and payment dates are UTC instants; students see them in Addis
+// Ababa time (see lib/dates).
+const formatDate = formatDisplayDate;
 
 // Status chip colors driven by semantic state tokens
 function statusStyle(status: string): React.CSSProperties {
@@ -32,6 +51,8 @@ function statusStyle(status: string): React.CSSProperties {
     return { background: "rgba(16,185,129,0.14)", color: "var(--state-success)" };
   if (s === "PENDING")
     return { background: "rgba(245,158,11,0.14)", color: "var(--state-warning)" };
+  if (s === "EXPIRED" || s === "CANCELLED")
+    return { background: "rgba(148,163,184,0.14)", color: "var(--state-muted, #94a3b8)" };
   return { background: "rgba(239,68,68,0.14)", color: "var(--state-error)" };
 }
 
@@ -78,6 +99,13 @@ export default function ProfilePage() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [changingPassword, setChangingPassword] = useState(false);
+  const [linkingGoogle, setLinkingGoogle] = useState(false);
+  const [confirmUnlink, setConfirmUnlink] = useState(false);
+  const [unlinkingGoogle, setUnlinkingGoogle] = useState(false);
+  // Whether the API has Google sign-in switched on. The row is shown when it is
+  // on, and also when an identity is already linked so it can be disconnected
+  // after the deployer turns the method off.
+  const [googleEnabled, setGoogleEnabled] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -89,8 +117,84 @@ export default function ProfilePage() {
       })
       .catch(() => active && setProfile(null))
       .finally(() => active && setLoading(false));
+    // A separate, non-blocking read: a failure here only hides the connect
+    // action, it never stops the profile from rendering.
+    getAuthMethods()
+      .then((methods) => active && setGoogleEnabled(methods.googleEnabled))
+      .catch(() => undefined);
     return () => { active = false; };
   }, []);
+
+  // Chapa checkouts whose confirmation has not landed yet. The verify endpoint
+  // answers with an explicit "confirmation pending" state (and a message that
+  // tells the student not to pay again), so the page polls for a couple of
+  // minutes and refreshes the history as soon as the payment is approved.
+  const awaitingConfirmation = (profile?.payments ?? []).filter(
+    (p) =>
+      p.method === "CHAPA" &&
+      !!p.txRef &&
+      (p.status === "PENDING" ||
+        p.status === "EXPIRED" ||
+        p.status === "CANCELLED"),
+  );
+  const awaitingKey = awaitingConfirmation.map((p) => p.id).join(",");
+  const [pendingConfirmations, setPendingConfirmations] = useState<
+    Record<string, string | null>
+  >({});
+  // The key whose poll window has run out. Storing the key (rather than a
+  // boolean reset in an effect) means a new payment starts polling cleanly.
+  const [exhaustedFor, setExhaustedFor] = useState<string | null>(null);
+  const pollingExhausted = !!awaitingKey && exhaustedFor === awaitingKey;
+
+  const reloadProfile = useCallback(() => {
+    return api
+      .get<{ user: FullProfile }>("/users/me/full")
+      .then((r) => setProfile(r.data.user));
+  }, []);
+
+  useEffect(() => {
+    if (!awaitingKey) return;
+    let active = true;
+    let polls = 0;
+    const timer = setInterval(() => {
+      polls += 1;
+      void (async () => {
+        for (const payment of awaitingConfirmation) {
+          try {
+            const res = await api.get<VerifyState>(
+              `/payments/chapa/verify/${payment.txRef}`,
+            );
+            if (!active) return;
+            setPendingConfirmations((current) => {
+              const next = { ...current };
+              if (res.data.confirmationPending) {
+                next[payment.id] = res.data.message ?? null;
+              } else {
+                delete next[payment.id];
+              }
+              return next;
+            });
+            if (res.data.status === "APPROVED") {
+              setPendingConfirmations({});
+              await reloadProfile();
+              return;
+            }
+          } catch {
+            // transient — the next tick tries again
+          }
+        }
+        if (polls >= POLL_LIMIT) {
+          setExhaustedFor(awaitingKey);
+          clearInterval(timer);
+        }
+      })();
+    }, POLL_INTERVAL_MS);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [awaitingKey, reloadProfile]);
 
   async function handleSave() {
     if (!fullName.trim()) return;
@@ -121,6 +225,20 @@ export default function ProfilePage() {
       window.open(url, "_blank");
     } catch {
       toast.error("Receipt is not available yet.");
+    }
+  }
+
+  async function cancelPayment(paymentId: string) {
+    try {
+      await api.post(`/payments/${paymentId}/cancel`);
+      toast.success("Pending online payment cancelled.");
+      const res = await api.get("/users/me/full");
+      setProfile(res.data);
+    } catch (err: unknown) {
+      const message =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ?? "Could not cancel the payment.";
+      toast.error(message);
     }
   }
 
@@ -161,6 +279,43 @@ export default function ProfilePage() {
   const role = profile?.role ?? user?.role;
   const isStudent = role === "STUDENT";
   const isTeacher = role === "TEACHER";
+  const googleLinked = (profile?.authIdentities ?? []).some(
+    (identity) => identity.provider === "GOOGLE",
+  );
+  const canUnlinkGoogle = googleLinked && !!profile?.passwordLoginEnabled;
+
+  async function handleLinkGoogle() {
+    setLinkingGoogle(true);
+    try {
+      // A full navigation, not a fetch: the API sets the transaction's binding
+      // cookie before redirecting to Google, and that only survives a real
+      // top-level navigation.
+      const { authorizationUrl } = await startGoogleLink();
+      window.sessionStorage.setItem(GOOGLE_LINK_MARKER, "1");
+      window.location.assign(authorizationUrl);
+    } catch (err: unknown) {
+      setLinkingGoogle(false);
+      toast.error(
+        authErrorMessage(err, "Could not connect Google. Please try again."),
+      );
+    }
+  }
+
+  async function handleUnlinkGoogle() {
+    setUnlinkingGoogle(true);
+    try {
+      await unlinkGoogle();
+      setConfirmUnlink(false);
+      toast.success("Google disconnected from this account.");
+      await reloadProfile();
+    } catch (err: unknown) {
+      toast.error(
+        authErrorMessage(err, "Could not disconnect Google. Please try again."),
+      );
+    } finally {
+      setUnlinkingGoogle(false);
+    }
+  }
 
   if (loading) {
     return (
@@ -245,6 +400,134 @@ export default function ProfilePage() {
         <Row icon={CalendarDays} label="Member since" value={formatDate(profile?.createdAt)} />
       </SectionCard>
 
+      {/* -- Sign-in methods ---------------------------------- */}
+      <div className="glass-panel p-5">
+        <div className="flex items-center gap-2 mb-4">
+          <div
+            className="w-8 h-8 rounded-lg flex items-center justify-center"
+            style={{ background: "var(--teal-dim)" }}
+          >
+            <Link2 className="h-4 w-4" style={{ color: "var(--teal)" }} />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-primary">Sign-in methods</h2>
+            <p className="text-xs text-muted">The ways you can get into this account.</p>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div
+            className="flex items-center justify-between gap-3 rounded-xl px-3 py-2.5"
+            style={{ border: "1px solid var(--border-default)" }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <KeyRound className="h-4 w-4 flex-shrink-0" style={{ color: "var(--teal)" }} />
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-primary">Password</p>
+                <p className="text-[11px] text-muted">
+                  {profile?.passwordLoginEnabled
+                    ? "Set — you can sign in with your email and password."
+                    : "Not set yet — Google is the only way in right now."}
+                </p>
+              </div>
+            </div>
+            <span
+              className="flex-shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full"
+              style={statusStyle(profile?.passwordLoginEnabled ? "ACTIVE" : "PENDING")}
+            >
+              {profile?.passwordLoginEnabled ? "Ready" : "Not set"}
+            </span>
+          </div>
+
+          {(googleEnabled || googleLinked) && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl px-3 py-2.5"
+            style={{ border: "1px solid var(--border-default)" }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                className="h-4 w-4 flex-shrink-0 rounded-full text-[10px] font-bold flex items-center justify-center"
+                style={{ background: "var(--bg-elevated)", color: "var(--teal)" }}
+                aria-hidden="true"
+              >
+                G
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-primary">Google</p>
+                <p className="text-[11px] text-muted">
+                  {googleLinked
+                    ? "Connected — you can sign in with Google."
+                    : "Not connected. Link it to sign in with one tap."}
+                </p>
+              </div>
+            </div>
+
+            {confirmUnlink ? (
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <span className="text-[11px] text-muted">Disconnect Google?</span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmUnlink(false)}
+                  className="inline-flex min-h-11 items-center px-3 rounded-lg text-xs font-semibold text-secondary"
+                  style={{ border: "1px solid var(--border-default)" }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleUnlinkGoogle}
+                  disabled={unlinkingGoogle}
+                  className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg text-xs font-semibold text-white disabled:opacity-50"
+                  style={{ background: "var(--state-error, #EF4444)" }}
+                >
+                  {unlinkingGoogle ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                  {unlinkingGoogle ? "Disconnecting..." : "Disconnect"}
+                </button>
+              </div>
+            ) : googleLinked ? (
+              <button
+                type="button"
+                onClick={() => setConfirmUnlink(true)}
+                disabled={!canUnlinkGoogle}
+                title={
+                  canUnlinkGoogle
+                    ? undefined
+                    : "Set a password first so you can still sign in."
+                }
+                className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                style={{ color: "var(--state-error, #EF4444)" }}
+              >
+                <Unlink className="h-3.5 w-3.5" aria-hidden="true" />
+                Unlink
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleLinkGoogle}
+                disabled={linkingGoogle}
+                className="inline-flex min-h-11 items-center gap-1.5 px-3.5 rounded-lg text-xs font-semibold text-white transition-all disabled:opacity-50"
+                style={{ background: "linear-gradient(135deg, #0F6B6B, #147878)" }}
+              >
+                {linkingGoogle ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                {linkingGoogle ? "Opening Google..." : "Connect Google"}
+              </button>
+            )}
+          </div>
+        )}
+        </div>
+
+        {googleLinked && !profile?.passwordLoginEnabled && (
+          <p
+            role="status"
+            className="mt-3 text-[11px] leading-relaxed"
+            style={{ color: "var(--state-warning)" }}
+          >
+            Set a password before unlinking Google, so you can still sign in. Use
+            &ldquo;Forgot password&rdquo; on the sign-in page, then come back here.
+          </p>
+        )}
+      </div>
+
       <div className="glass-panel p-5">
         <div className="flex items-center gap-2 mb-4">
           <div
@@ -265,6 +548,7 @@ export default function ProfilePage() {
             onChange={(e) => setCurrentPassword(e.target.value)}
             type="password"
             placeholder="Current password"
+            aria-label="Current password"
             className="rounded-lg px-3 py-2 text-sm text-primary outline-none transition-all"
             style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-default)" }}
           />
@@ -273,6 +557,7 @@ export default function ProfilePage() {
             onChange={(e) => setNewPassword(e.target.value)}
             type="password"
             placeholder="New password"
+            aria-label="New password"
             className="rounded-lg px-3 py-2 text-sm text-primary outline-none transition-all"
             style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-default)" }}
           />
@@ -281,6 +566,7 @@ export default function ProfilePage() {
             onChange={(e) => setConfirmPassword(e.target.value)}
             type="password"
             placeholder="Confirm password"
+            aria-label="Confirm new password"
             className="rounded-lg px-3 py-2 text-sm text-primary outline-none transition-all"
             style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-default)" }}
           />
@@ -350,12 +636,32 @@ export default function ProfilePage() {
             <div className="mt-4 pt-4" style={{ borderTop: "1px solid var(--border-default)" }}>
               <p className="text-[11px] uppercase tracking-wider text-muted mb-2">Recent payments</p>
               <div className="space-y-2">
-                {profile.payments.map((p) => (
-                  <div key={p.id} className="flex items-center justify-between gap-2 text-sm">
+                {profile.payments.map((p) => {
+                  const pendingMessage = pendingConfirmations[p.id];
+                  const gatewayReceipt = chapaReceiptUrl(p.chapaRef);
+                  const hasPendingConfirmation =
+                    Object.prototype.hasOwnProperty.call(
+                      pendingConfirmations,
+                      p.id,
+                    );
+                  return (
+                  <div key={p.id}>
+                  <div className="flex items-center justify-between gap-2 text-sm">
                     <span className="text-secondary truncate">
                       {p.plan?.name ?? "Payment"} · {formatDate(p.createdAt)}
                     </span>
                     <div className="flex items-center gap-2 flex-shrink-0">
+                      {p.status === "APPROVED" && gatewayReceipt && (
+                        <a
+                          href={gatewayReceipt}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold transition-colors"
+                          style={{ color: "var(--teal)" }}
+                        >
+                          <ExternalLink className="h-3 w-3" /> Chapa receipt
+                        </a>
+                      )}
                       {p.status === "APPROVED" && (
                         <button
                           type="button"
@@ -363,8 +669,32 @@ export default function ProfilePage() {
                           className="inline-flex items-center gap-1 text-[11px] font-semibold transition-colors"
                           style={{ color: "var(--teal)" }}
                         >
-                          <Download className="h-3 w-3" /> Receipt
+                          <Download className="h-3 w-3" /> College receipt
                         </button>
+                      )}
+                      {p.status === "PENDING" && p.method === "CHAPA" && !hasPendingConfirmation && (
+                        <button
+                          type="button"
+                          onClick={() => cancelPayment(p.id)}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold transition-colors"
+                          style={{ color: "var(--state-error)" }}
+                        >
+                          Cancel
+                        </button>
+                      )}
+                      {/* Rejected, expired, reversed, or a pending manual
+                          receipt well past the review window: support is the
+                          right next step, and the ticket is prefilled with this
+                          payment. Never offered for an in-flight payment. */}
+                      {shouldOfferPaymentSupport(p) && (
+                        <Link
+                          href={newPaymentTicketHref(p.id)}
+                          className="inline-flex h-11 items-center gap-1 text-[11px] font-semibold transition-colors"
+                          style={{ color: "var(--teal)" }}
+                        >
+                          <CircleHelp className="h-3 w-3" aria-hidden="true" />
+                          Get help
+                        </Link>
                       )}
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-full"
                         style={statusStyle(p.status)}>
@@ -372,7 +702,27 @@ export default function ProfilePage() {
                       </span>
                     </div>
                   </div>
-                ))}
+                  {hasPendingConfirmation && (
+                    pendingMessage ? (
+                      <p className="mt-1 text-[11px] leading-relaxed"
+                        style={{ color: "var(--state-warning)" }}>
+                        {pendingMessage}
+                      </p>
+                    ) : pollingExhausted ? (
+                      <ConfirmationEndStateMessage
+                        reference={p.txRef ?? p.id}
+                        className="mt-1 text-[11px] leading-relaxed"
+                      />
+                    ) : (
+                      <p className="mt-1 text-[11px] leading-relaxed"
+                        style={{ color: "var(--state-warning)" }}>
+                        {CONFIRMATION_PENDING_FALLBACK}
+                      </p>
+                    )
+                  )}
+                  </div>
+                  );
+                })}
               </div>
             </div>
           )}

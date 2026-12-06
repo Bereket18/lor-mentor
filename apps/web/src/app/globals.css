@@ -94,6 +94,7 @@
 
   /* -- Secondary accent — Medical Teal ------------------------- */
   --teal: #14B8A6;
+  --teal-text: #14B8A6;
   --teal-hover: #2DD4BF;
   --teal-dim: rgba(20, 184, 166, 0.12);
   --teal-glow: rgba(20, 184, 166, 0.25);
@@ -116,6 +117,14 @@
   --state-success: #10B981;
   --state-warning: #F59E0B;
   --state-error: #EF4444;
+  /* Blue marks "the ball is in your court" (a ticket waiting on the student).
+     Kept distinct from the teal accent so a status is never read as branding. */
+  --state-info: #38BDF8;
+  --state-info-dim: rgba(56, 189, 248, 0.12);
+  /* Internal staff notes: a warm tint that cannot be mistaken for the
+     student-visible composer, in either theme. */
+  --internal-note-bg: rgba(245, 158, 11, 0.08);
+  --internal-note-border: rgba(245, 158, 11, 0.35);
 
   /* -- Glassmorphism -------------------------------------------- */
   --glass-bg: rgba(15, 23, 42, 0.6);
@@ -144,6 +153,8 @@
   --accent-dim:     rgba(14, 122, 122, 0.10);
   --accent-glow:    rgba(14, 122, 122, 0.22);
   --teal:           #0D9488;
+  /* Teal as TEXT on a teal tint: --teal is 3.3:1 there, this is above 4.5:1. */
+  --teal-text:      #0B5F58;
   --teal-hover:     #14B8A6;
   --teal-dim:       rgba(13, 148, 136, 0.10);
   --teal-glow:      rgba(13, 148, 136, 0.22);
@@ -157,6 +168,11 @@
   --state-success:  #0D6B4E;
   --state-warning:  #B45309;
   --state-error:    #B91C1C;
+  /* 5.9:1 on the tint above; same role as the dark-mode blue. */
+  --state-info:     #075985;
+  --state-info-dim: rgba(7, 89, 133, 0.10);
+  --internal-note-bg: rgba(180, 83, 9, 0.06);
+  --internal-note-border: rgba(180, 83, 9, 0.30);
   --glass-bg:       rgba(255, 255, 255, 0.75);
   --glass-border:   rgba(0, 0, 0, 0.06);
 }
@@ -626,4 +642,41 @@
     padding: 40px;
     color: #000;
   }
+}
+
+/* -- Reduced motion ------------------------------------------ */
+/* Respect the OS setting for users who ask for less movement: CSS
+   transitions/spinners stop, and MotionProvider tells framer-motion to
+   drop transform animations too. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+
+/* -- Support surfaces ------------------------------------------ */
+/* A disabled primary action must stay legible. Fading the teal with
+   opacity alone washes the label out below 4.5:1, so a disabled primary
+   keeps a solid neutral surface and uses secondary text instead. */
+.btn-primary {
+  background-color: var(--teal);
+  border: 1px solid transparent;
+  color: #ffffff;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+.btn-primary:hover:not(:disabled) {
+  background-color: var(--teal-hover);
+}
+.btn-primary:disabled {
+  background-color: var(--bg-elevated);
+  border-color: var(--glass-border);
+  color: var(--text-secondary);
+  cursor: not-allowed;
+  opacity: 1;
 }
