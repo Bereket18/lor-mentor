@@ -726,6 +726,63 @@ the payment pending with the submitted reference or URL for manual review.
 Confirmed wrong receiving accounts, underpayments, and failed/cancelled bank
 statuses are rejected and cannot be overridden from the admin dashboard.
 
+### 2.6 Cheki live smoke test (opt-in, never CI)
+
+`npm run cheki:smoke --workspace=apps/api` sends **one** `POST /api/verify` per
+configured bank through the real `ChekiService` adapter. It is a contract probe,
+not a payment: it creates no rows, writes no files, and cannot approve anything.
+No CI file references it; it needs real receipts from the operator's own
+transactions.
+
+**Setup.** Create `.env.cheki-smoke` in the repository root. It is listed in
+`.gitignore`; confirm with `git check-ignore -v .env.cheki-smoke` before putting
+anything in it. It must contain:
+
+```bash
+CHEKI_SMOKE=1
+DATABASE_URL=postgresql://user:pass@localhost:5432/lor_e2e_smoke
+# Optional: point at a self-hosted Cheki instead of https://cheki.et
+# CHEKI_BASE_URL=http://127.0.0.1:8080
+CHEKI_SMOKE_REFERENCE_CBE=FT...        # your own CBE receipt
+CHEKI_SMOKE_REFERENCE_TELE=DET...      # your own Telebirr receipt
+CHEKI_SMOKE_REFERENCE_BOA=AB...        # your own BOA receipt
+```
+
+The recognised variables are `CHEKI_SMOKE_REFERENCE_<BANK>` for every
+auto-verifiable catalog bank: `CBE`, `TELE`, `DASHEN`, `AWASH`, `BOA`, `ZEMEN`,
+`MPESA`, `SIINQEE`, `EBIRR`, `ZAMZAM`. A bank with no variable is reported as
+`SKIPPED` and is not called. References are read only from this file, never from
+the command line.
+
+**Safety.** The script refuses to run unless all of these hold:
+
+- `CHEKI_SMOKE=1` (explicit opt-in);
+- `NODE_ENV` is not `production`;
+- `DATABASE_URL` names a disposable database (`e2e`, `test`, `disposable`, `qa`,
+  or exactly `lor_mentor_ci`) — defence in depth, because the script never
+  writes to it;
+- `CHEKI_ENABLED` is not `false`/`0`.
+
+It makes one call per bank, with no retries. The hosted service documents a
+per-IP limit of **30 verify/min and 20 OCR/min**, so leave a minute between
+large runs.
+
+**Output.** One line per bank with the outcome and a redacted reference. Full
+references, response bodies, error messages, the base URL and every environment
+value are never printed:
+
+```text
+cbe: VERIFIED ref=FT••••••••01 cached=no
+boa: DECLINED ref=AB••••••78
+tele: SKIPPED (set CHEKI_SMOKE_REFERENCE_TELE)
+```
+
+Exit code `0` means the service answered: `VERIFIED`, `DECODED_ONLY`,
+`DECLINED` or `FALLBACK_REQUIRED`. Exit code `1` means the probe itself failed:
+`NOT_CONFIGURED`, `UNSUPPORTED_BANK`, `BAD_INPUT`, `RATE_LIMITED`,
+`UNREACHABLE`, `HTTP_ERROR` or `MALFORMED`. A non-zero result is an operator
+signal (contract drift, quota, or network), not a build failure.
+
 ---
 
 ## 3. Where to look next

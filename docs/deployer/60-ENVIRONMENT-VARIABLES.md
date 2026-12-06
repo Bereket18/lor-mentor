@@ -347,6 +347,10 @@ production image ship pointing at an unreachable private address.
 `E2E_BASE_URL` (Playwright), `ANALYZE` (bundle analyser), `CI`. Never set these
 in production.
 
+`CHEKI_SMOKE` and `CHEKI_SMOKE_REFERENCE_<BANK>` are read only by the opt-in
+`cheki:smoke` script from `.env.cheki-smoke` (gitignored). Never set them in
+production; see `40-PAYMENTS.md` §2.6.
+
 ---
 
 ## 4. Validation rules enforced at boot
