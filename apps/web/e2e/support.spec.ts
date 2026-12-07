@@ -504,3 +504,126 @@ test.describe("staff queue", () => {
     ).toBeVisible();
   });
 });
+
+test.describe("resolved ticket lifecycle", () => {
+  /**
+   * The whole path the bug report described, through the real UI:
+   * resolve, hard refresh, list + counts + thread agree, a later staff reply
+   * leaves it resolved, then a student reply reopens it.
+   *
+   * It ends with the payment ticket OPEN again, so the queue counts return to
+   * their seeded shape. Run it with --workers=1: it mutates a shared fixture.
+   */
+  test("a resolved ticket stays resolved after a staff reply and reopens on the student reply", async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+
+    await signIn(page, ADMIN_EMAIL, ADMIN_PASSWORD, "admin");
+    await page.goto("/admin/support", { waitUntil: "networkidle" });
+
+    const queue = page.getByRole("region", { name: "Ticket queue" });
+    const row = queue
+      .getByRole("listitem")
+      .filter({ hasText: new RegExp(PAYMENT_TICKET_SUBJECT, "i") });
+    await expect(row).toBeVisible({ timeout: 45_000 });
+
+    const tabs = page.getByRole("group", { name: "Filter by status" });
+    const openTab = tabs.getByRole("button", { name: /needs an answer/i });
+    const resolvedTab = tabs.getByRole("button", { name: /^resolved/i });
+    const tabCount = async (tab: typeof openTab) =>
+      Number((await tab.innerText()).match(/\d+/)?.[0]);
+    const openBefore = await tabCount(openTab);
+    const resolvedBefore = await tabCount(resolvedTab);
+
+    await row.getByRole("link").first().click();
+    await expect(page).toHaveURL(/\/admin\/support\/[^/]+$/, {
+      timeout: 45_000,
+    });
+
+    const status = page.getByRole("combobox", { name: "Ticket status" });
+    await expect(status).toBeVisible({ timeout: 20_000 });
+    await status.click();
+    await page.getByRole("option", { name: "Resolved", exact: true }).click();
+    await expect(page.getByText(/Ticket status updated/i)).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(status).toContainText("Resolved");
+
+    const adminTicketUrl = page.url();
+
+    // Hard refresh: the thread must still read Resolved.
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(
+      page.getByRole("combobox", { name: "Ticket status" }),
+    ).toContainText("Resolved", { timeout: 20_000 });
+
+    // The list and the counts must agree with the thread.
+    await page.goto("/admin/support", { waitUntil: "networkidle" });
+    await expect(row).toContainText("Resolved", { timeout: 45_000 });
+    await expect
+      .poll(() => tabCount(openTab), { timeout: 20_000 })
+      .toBe(openBefore - 1);
+    await expect
+      .poll(() => tabCount(resolvedTab), { timeout: 20_000 })
+      .toBe(resolvedBefore + 1);
+
+    // A staff reply after Resolved must not change it.
+    await page.goto(adminTicketUrl, { waitUntil: "networkidle" });
+    await page
+      .getByLabel("Message")
+      .fill("Following up after resolving; no action needed.");
+    await page.getByRole("button", { name: /send to student/i }).click();
+    await expect(page.getByText(/Reply sent to the student/i)).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(
+      page.getByRole("combobox", { name: "Ticket status" }),
+    ).toContainText("Resolved");
+
+    // The student sees Resolved, and a reply reopens it.
+    const studentContext = await browser.newContext();
+    const studentPage = await studentContext.newPage();
+    const studentPath = adminTicketUrl.replace(
+      "/admin/support/",
+      "/support/tickets/",
+    );
+    try {
+      await signIn(studentPage, STUDENT_EMAIL, STUDENT_PASSWORD);
+      await studentPage.goto(studentPath, { waitUntil: "networkidle" });
+      await expect(
+        studentPage.getByText("Resolved", { exact: true }).first(),
+      ).toBeVisible({ timeout: 45_000 });
+      await expect(
+        studentPage.getByRole("heading", { name: "Reply to reopen" }),
+      ).toBeVisible();
+
+      await studentPage
+        .getByLabel("Message")
+        .fill("Thanks - one more question about this.");
+      await studentPage.getByRole("button", { name: /send reply/i }).click();
+      await expect(studentPage.getByText(/Reply sent\./i)).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        studentPage
+          .getByText("Waiting for the college", { exact: true })
+          .first(),
+      ).toBeVisible({ timeout: 20_000 });
+    } finally {
+      await studentContext.close();
+    }
+
+    // Back on the admin side the reopened ticket needs an answer again, and
+    // the counts are back to where they started.
+    await page.goto("/admin/support", { waitUntil: "networkidle" });
+    await expect(row).toContainText("Needs an answer", { timeout: 45_000 });
+    await expect
+      .poll(() => tabCount(openTab), { timeout: 20_000 })
+      .toBe(openBefore);
+    await expect
+      .poll(() => tabCount(resolvedTab), { timeout: 20_000 })
+      .toBe(resolvedBefore);
+  });
+});
