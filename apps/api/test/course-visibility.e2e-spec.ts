@@ -372,13 +372,13 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       return userId ? req.set('Cookie', cookieFor(userId)) : req;
     };
 
-    const post = (url: string, userId: string, body?: unknown) =>
+    const post = (url: string, userId: string, body?: object) =>
       request(app.getHttpServer())
         .post(url)
         .set('Cookie', cookieFor(userId))
         .send(body);
 
-    const patch = (url: string, userId: string, body?: unknown) =>
+    const patch = (url: string, userId: string, body?: object) =>
       request(app.getHttpServer())
         .patch(url)
         .set('Cookie', cookieFor(userId))
@@ -628,7 +628,7 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       let explicitDraft = '';
 
       it('a YouTube upload with no isPublished flag is published', async () => {
-        const { body } = (
+        const body = (
           await post('/api/v1/materials/youtube', teacher1, {
             courseId: course1,
             title: 'Default published video',
@@ -642,7 +642,7 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       });
 
       it('a YouTube upload with isPublished false is a draft', async () => {
-        const { body } = (
+        const body = (
           await post('/api/v1/materials/youtube', teacher1, {
             courseId: course1,
             title: 'Draft video',
