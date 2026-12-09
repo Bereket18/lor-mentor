@@ -19,6 +19,10 @@ export class UpdateMaterialDto {
   isSample?: boolean;
 
   @IsOptional()
+  @IsBoolean()
+  isPublished?: boolean;
+
+  @IsOptional()
   @IsInt()
   sortOrder?: number;
 }

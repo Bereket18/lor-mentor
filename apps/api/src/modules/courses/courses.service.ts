@@ -7,6 +7,15 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateCourseDto } from './dto/create-course.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
+import {
+  PUBLIC_COURSE_SELECT,
+  PUBLIC_COURSE_WHERE,
+  canOpenCourse,
+  courseWhereForActor,
+  loadCourseVisibilityActor,
+  materialWhereForActor,
+  type CourseVisibilityActor,
+} from './course-visibility';
 
 interface CourseActor {
   id: string;
@@ -17,15 +26,24 @@ interface CourseActor {
 export class CoursesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  // PUBLIC - only published, non-archived courses for guests/students.
-  async findBySemester(semesterId: string) {
+  // GET /courses?semesterId — PUBLIC. A guest sees the published sample; a
+  // signed-in caller sees only what their role may open (see
+  // course-visibility.ts). Authentication is optional here on purpose so the
+  // public pages do not break; the rule only tightens for a real signed-in
+  // student/teacher/admin.
+  //
+  // The response shape is the public catalogue (PUBLIC_COURSE_SELECT): the id
+  // the link needs and the display text only. No teacher object/email, no
+  // material counts, no internal foreign keys or timestamps — for every caller,
+  // because this is a public endpoint.
+  async findBySemester(semesterId: string, userId?: string | null) {
+    const actor = await this.actorFor(userId);
+    const where = actor ? courseWhereForActor(actor) : PUBLIC_COURSE_WHERE;
+
     return this.prisma.course.findMany({
-      where: { semesterId, isArchived: false, isPublished: true },
+      where: { semesterId, ...where },
       orderBy: { sortOrder: 'asc' },
-      include: {
-        teacher: { select: { id: true, fullName: true } },
-        _count: { select: { materials: true } },
-      },
+      select: PUBLIC_COURSE_SELECT,
     });
   }
 
@@ -41,28 +59,15 @@ export class CoursesService {
     });
   }
 
-  // A student may access every published course in their WHOLE department
-  // (all academic years), not just their assigned year.
-  async findByStudent(studentId: string) {
-    const student = await this.prisma.user.findUnique({
-      where: { id: studentId },
-      select: { departmentId: true },
-    });
-
-    if (!student?.departmentId) {
-      return [];
-    }
+  // GET /courses/my-year — the signed-in caller's openable courses. The rule
+  // lives in course-visibility.ts: a STUDENT gets their own department + year
+  // (published only), a TEACHER gets their own courses, an ADMIN gets all.
+  async findForActor(userId: string) {
+    const actor = await this.actorFor(userId);
+    if (!actor) return [];
 
     return this.prisma.course.findMany({
-      where: {
-        isArchived: false,
-        isPublished: true,
-        semester: {
-          academicYear: {
-            departmentId: student.departmentId,
-          },
-        },
-      },
+      where: courseWhereForActor(actor),
       orderBy: [{ createdAt: 'asc' }, { sortOrder: 'asc' }],
       include: {
         teacher: { select: { id: true, fullName: true } },
@@ -73,7 +78,7 @@ export class CoursesService {
             academicYear: { select: { id: true, label: true } },
           },
         },
-        _count: { select: { materials: true } },
+        _count: { select: { materials: this.materialCount(actor) } },
       },
     });
   }
@@ -116,7 +121,14 @@ export class CoursesService {
     });
   }
 
-  async findOne(id: string) {
+  // GET /courses/:id — authenticated. An actor who may not open the course is
+  // told it does not exist (404, never 403) so course existence is never
+  // revealed. A student's material list is filtered exactly like the download
+  // guard (see materials.service.getFilePathForStudent).
+  async findOne(id: string, userId: string) {
+    const actor = await this.actorFor(userId);
+    if (!actor) throw new NotFoundException('Course not found');
+
     const course = await this.prisma.course.findUnique({
       where: { id },
       include: {
@@ -125,16 +137,19 @@ export class CoursesService {
           select: {
             id: true,
             name: true,
+            academicYearId: true,
             academicYear: {
               select: {
                 id: true,
                 label: true,
+                departmentId: true,
                 department: { select: { id: true, name: true } },
               },
             },
           },
         },
         materials: {
+          where: materialWhereForActor(actor),
           orderBy: { sortOrder: 'asc' },
           select: {
             id: true,
@@ -142,6 +157,7 @@ export class CoursesService {
             type: true,
             youtubeUrl: true,
             isSample: true,
+            isPublished: true,
             sortOrder: true,
             createdAt: true,
             uploadedBy: true,
@@ -151,11 +167,31 @@ export class CoursesService {
     });
 
     if (!course) throw new NotFoundException('Course not found');
+    // Deliberately a 404, not a 403: never reveal that the course exists.
+    if (!canOpenCourse(actor, course)) {
+      throw new NotFoundException('Course not found');
+    }
 
     return {
       ...course,
       materials: await this.withUploaderNames(course.materials),
     };
+  }
+
+  /** Loads the visibility actor, or null for a guest / unknown user. */
+  private async actorFor(
+    userId: string | null | undefined,
+  ): Promise<CourseVisibilityActor | null> {
+    if (!userId) return null;
+    return loadCourseVisibilityActor(this.prisma, userId);
+  }
+
+  /**
+   * `_count.materials` select: a student counts only published materials so
+   * the badge matches what they can actually open; staff count everything.
+   */
+  private materialCount(actor: CourseVisibilityActor | null) {
+    return actor?.role === 'STUDENT' ? { where: { isPublished: true } } : true;
   }
 
   async create(dto: CreateCourseDto) {

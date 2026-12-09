@@ -2,10 +2,12 @@
 
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import { Search, Loader2 } from "lucide-react";
+import { Search, Loader2, BookOpen } from "lucide-react";
 import api from "@/lib/api";
 import { CourseListItem } from "@/components/courses/course-list-item";
 import { SubscriptionGuard } from "@/components/subscription/subscription-guard";
+import { EmptyState } from "@/components/ui/empty-state";
+import { coursesEmptyMessage } from "@/lib/student-courses";
 
 interface CourseData {
   id: string;
@@ -69,18 +71,19 @@ export default function CoursesPage() {
           <Loader2 className="h-5 w-5 animate-spin text-muted" />
         </div>
       ) : filtered.length === 0 ? (
-        <div className="text-center py-16">
-          <p className="text-sm text-secondary mb-1">
-            {courses.length === 0
-              ? "No courses available yet for your department and year."
-              : "No courses match your search."}
-          </p>
-          {courses.length === 0 && (
-            <p className="text-xs text-muted">
-              Check back soon — your school is adding content.
+        courses.length === 0 ? (
+          <EmptyState
+            icon={BookOpen}
+            title="No courses yet"
+            description={coursesEmptyMessage(courses.length, filtered.length)}
+          />
+        ) : (
+          <div className="text-center py-16">
+            <p className="text-sm text-secondary">
+              {coursesEmptyMessage(courses.length, filtered.length)}
             </p>
-          )}
-        </div>
+          </div>
+        )
       ) : (
         <div>
           {filtered.map((course, i) => (

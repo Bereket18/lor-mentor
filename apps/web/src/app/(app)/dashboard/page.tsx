@@ -10,6 +10,7 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import api from "@/lib/api";
 import type { FullProfile } from "@/types";
+import { NO_BATCH_COURSES_MESSAGE } from "@/lib/student-courses";
 
 interface StudentCourse {
   id: string;
@@ -140,12 +141,10 @@ export default function DashboardPage() {
             {[1, 2, 3].map((i) => <div key={i} className="h-16 rounded-2xl skeleton" />)}
           </div>
         ) : courses.length === 0 ? (
-          <div className="glass-panel p-10 text-center">
+          <div className="glass-panel p-10 text-center" data-testid="dashboard-no-courses">
             <BookOpen className="h-9 w-9 mx-auto mb-3" style={{ color: "var(--teal)", opacity: 0.5 }} />
-            <p className="text-secondary text-sm font-medium">No courses available yet</p>
-            <p className="text-muted text-xs mt-1">
-              Courses for your department and year will appear here once published.
-            </p>
+            <p className="text-secondary text-sm font-medium">No courses yet</p>
+            <p className="text-muted text-xs mt-1">{NO_BATCH_COURSES_MESSAGE}</p>
           </div>
         ) : (
           <div className="space-y-2">

@@ -13,6 +13,13 @@ import {
 } from './dto/create-material.dto';
 import { UpdateMaterialDto } from './dto/update-material.dto';
 import {
+  COURSE_AUDIENCE_SELECT,
+  canOpenMaterial,
+  courseWhereForActor,
+  loadCourseVisibilityActor,
+  materialWhereForActor,
+} from '../courses/course-visibility';
+import {
   assertValidImageFile,
   assertValidPdfFile,
   detectAllowedImageMimeFile,
@@ -40,9 +47,24 @@ export class MaterialsService {
   }
 
   // List materials for a course without exposing internal file paths.
-  async findByCourse(courseId: string) {
+  //
+  // Visibility is applied BEFORE anything is returned: the caller must be able
+  // to open the course (course-visibility.ts). A course they may not open is
+  // reported as 404, never as an empty list, so the endpoint reveals nothing.
+  // A student is additionally limited to published materials, exactly like the
+  // file-download guard.
+  async findByCourse(courseId: string, userId: string) {
+    const actor = await loadCourseVisibilityActor(this.prisma, userId);
+    if (!actor) throw new NotFoundException('Course not found');
+
+    const course = await this.prisma.course.findFirst({
+      where: { id: courseId, ...courseWhereForActor(actor) },
+      select: { id: true },
+    });
+    if (!course) throw new NotFoundException('Course not found');
+
     const materials = await this.prisma.material.findMany({
-      where: { courseId },
+      where: { courseId, ...materialWhereForActor(actor) },
       orderBy: { sortOrder: 'asc' },
       select: {
         id: true,
@@ -50,6 +72,7 @@ export class MaterialsService {
         type: true,
         youtubeUrl: true,
         isSample: true,
+        isPublished: true,
         sortOrder: true,
         createdAt: true,
         uploadedBy: true,
@@ -59,8 +82,21 @@ export class MaterialsService {
     return this.withUploaderNames(materials);
   }
 
-  async findOne(id: string) {
-    const material = await this.findRawMaterial(id);
+  async findOne(id: string, userId: string) {
+    const material = await this.prisma.material.findUnique({
+      where: { id },
+      include: {
+        course: { select: COURSE_AUDIENCE_SELECT },
+      },
+    });
+
+    if (!material) throw new NotFoundException('Material not found');
+
+    const actor = await loadCourseVisibilityActor(this.prisma, userId);
+    if (!actor || !canOpenMaterial(actor, material.course, material)) {
+      throw new NotFoundException('Material not found');
+    }
+
     return this.stripFilePath(material);
   }
 
@@ -98,6 +134,7 @@ export class MaterialsService {
           title: dto.title,
           type: dto.type,
           filePath: uploadedFile.filename,
+          isPublished: dto.isPublished ?? true,
           uploadedBy,
         },
       });
@@ -144,6 +181,7 @@ export class MaterialsService {
         title: dto.title,
         type: dto.type,
         youtubeUrl: dto.youtubeUrl,
+        isPublished: dto.isPublished ?? true,
         uploadedBy,
       },
     });
@@ -181,46 +219,30 @@ export class MaterialsService {
     const material = await this.prisma.material.findUnique({
       where: { id: materialId },
       include: {
-        course: {
-          select: {
-            isPublished: true,
-            isArchived: true,
-            semester: { select: { academicYearId: true } },
-          },
-        },
+        course: { select: COURSE_AUDIENCE_SELECT },
       },
     });
 
     if (!material) throw new NotFoundException('Material not found');
+
+    // One rule for listing and opening. A material this caller may not open is
+    // reported as missing (404), never as forbidden, so a different year's
+    // material cannot be probed for existence. This is the same helper the
+    // material list and the course list/detail use, so a listed file always
+    // opens for a subscribed student and an unlisted file never does.
+    const actor = await loadCourseVisibilityActor(this.prisma, studentId);
+    if (!actor || !canOpenMaterial(actor, material.course, material)) {
+      throw new NotFoundException('Material not found');
+    }
+
     if (!material.filePath) {
       throw new BadRequestException('This material has no file');
     }
 
-    if (material.course.isArchived || !material.course.isPublished) {
-      throw new ForbiddenException('This material is not currently available');
-    }
-
-    const student = await this.prisma.user.findUnique({
-      where: { id: studentId },
-      select: { academicYearId: true, role: true },
-    });
-
-    const isPrivileged =
-      student?.role === 'ADMIN' ||
-      student?.role === 'SUPER_ADMIN' ||
-      student?.role === 'TEACHER';
-
-    if (
-      !isPrivileged &&
-      student?.academicYearId !== material.course.semester.academicYearId
-    ) {
-      throw new ForbiddenException('You do not have access to this material');
-    }
-
-    if (student?.role === 'STUDENT') {
+    if (actor.role === 'STUDENT') {
       await this.subscriptionsService.ensureActiveForStudent(
         studentId,
-        student.role,
+        actor.role,
       );
       // Record the view (best-effort) so progress reflects opened materials
       await this.prisma.progressRecord.upsert({
@@ -282,12 +304,6 @@ export class MaterialsService {
     }
 
     throw new ForbiddenException('This course is not assigned to you');
-  }
-
-  private async findRawMaterial(id: string) {
-    const material = await this.prisma.material.findUnique({ where: { id } });
-    if (!material) throw new NotFoundException('Material not found');
-    return material;
   }
 
   private async ensureCourseExists(courseId: string) {

@@ -9,6 +9,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -22,10 +23,17 @@ import type { RequestUser } from '../../common/types/request-user';
 export class CoursesController {
   constructor(private readonly service: CoursesService) {}
 
-  // GET /api/v1/courses?semesterId=xxx — PUBLIC (published only)
+  // GET /api/v1/courses?semesterId=xxx
+  // PUBLIC for guests (published sample). If a valid token is present the
+  // caller's role rule applies: a student is limited to their own department
+  // and academic year, a teacher to their own courses, an admin to all.
   @Get()
-  findBySemester(@Query('semesterId') semesterId: string) {
-    return this.service.findBySemester(semesterId);
+  @UseGuards(OptionalJwtAuthGuard)
+  findBySemester(
+    @Query('semesterId') semesterId: string,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.service.findBySemester(semesterId, user?.id ?? null);
   }
 
   // GET /api/v1/courses/admin-semester?semesterId=xxx — ADMIN (all incl. drafts)
@@ -52,17 +60,21 @@ export class CoursesController {
     return this.service.findAllAdmin();
   }
 
-  // GET /api/v1/courses/my-year — courses in the student's own department + year
-  // This enforces "cannot access other department" at the data level
+  // GET /api/v1/courses/my-year — the signed-in caller's openable courses
+  // (student: own department + year; teacher: their own; admin: all). The rule
+  // is centralised in course-visibility.ts.
   @Get('my-year')
   @UseGuards(JwtAuthGuard)
   async findMyYear(@CurrentUser() user: RequestUser) {
-    return this.service.findByStudent(user.id);
+    return this.service.findForActor(user.id);
   }
 
+  // GET /api/v1/courses/:id — authenticated; a course the caller may not open
+  // returns 404 so its existence is never revealed.
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.service.findOne(id);
+  @UseGuards(JwtAuthGuard)
+  findOne(@Param('id') id: string, @CurrentUser() user: RequestUser) {
+    return this.service.findOne(id, user.id);
   }
 
   @Post()

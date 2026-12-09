@@ -2,6 +2,7 @@ import {
   IsString,
   IsEnum,
   IsOptional,
+  IsBoolean,
   MinLength,
   MaxLength,
   IsNotEmpty,
@@ -32,4 +33,10 @@ export class CreateMaterialDto {
   @IsOptional()
   @IsUrl({}, { message: 'Please provide a valid YouTube URL' })
   youtubeUrl?: string;
+
+  // Material-level published state. Omit to publish (the default); set false to
+  // keep a material hidden from students while it is being prepared.
+  @IsOptional()
+  @IsBoolean()
+  isPublished?: boolean;
 }

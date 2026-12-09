@@ -89,6 +89,7 @@ export class DepartmentsService {
       data: {
         name: dto.name,
         description: dto.description,
+        semesterCount: dto.semesterCount,
       },
     });
   }

@@ -1,4 +1,12 @@
-import { IsString, MinLength, MaxLength, IsOptional } from 'class-validator';
+import {
+  IsString,
+  IsOptional,
+  IsInt,
+  Min,
+  Max,
+  MinLength,
+  MaxLength,
+} from 'class-validator';
 
 export class CreateDepartmentDto {
   @IsString()
@@ -12,4 +20,12 @@ export class CreateDepartmentDto {
   @IsString()
   @MaxLength(500, { message: 'Description must be less than 500 characters' })
   description?: string;
+
+  // How many semesters each academic year of this programme has. Optional;
+  // defaults to 2 (see semester-provisioning.ts).
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(12)
+  semesterCount?: number;
 }

@@ -4,9 +4,12 @@ import {
   MaxLength,
   IsOptional,
   IsBoolean,
+  IsInt,
+  Min,
+  Max,
 } from 'class-validator';
 
-// All fields optional — admin can update just one field at a time
+// All fields optional - admin can update just one field at a time
 export class UpdateDepartmentDto {
   @IsOptional()
   @IsString()
@@ -22,4 +25,12 @@ export class UpdateDepartmentDto {
   @IsOptional()
   @IsBoolean()
   isArchived?: boolean;
+
+  // Semesters per academic year for this programme (see
+  // semester-provisioning.ts). Affects years created after the change.
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(12)
+  semesterCount?: number;
 }
