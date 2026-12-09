@@ -210,7 +210,7 @@ Current (`apps/api/prisma/schema.prisma`):
 
 | Table | Meaning today | Fate |
 |---|---|---|
-| `Department:569` | programme | keep; add `batchNoun`, `semestersPerYear`, `allowEarlierTerms`, `graduatedAccessDays`, `accessPolicy`, `studentMayChooseBatch` |
+| `Department:569` | programme | keep; add `batchNoun`, `semesterCount`, `allowEarlierTerms`, `graduatedAccessDays`, `accessPolicy`, `studentMayChooseBatch` |
 | `AcademicYear:582` | study level Year 1..5 | keep as the level; add `levelNumber` (set by the setup wizard; a dev-only helper can derive it for existing dev data) |
 | `Semester:594` | curriculum slot under a level | keep; each becomes one `CurriculumTerm` |
 | `Course:606` | a course in a curriculum slot, one teacher | keep as the curriculum course; teacher becomes a default; offerings carry delivery |
@@ -246,7 +246,7 @@ model CurriculumTerm {
   departmentId   String
   semesterId     String  @unique        // the existing Semester row this wraps
   level          Int                    // study year number, 1..N
-  semesterNumber Int                    // 1..semestersPerYear
+  semesterNumber Int                    // 1..semesterCount
   sequence       Int                    // global order within the department
   label          String                 // "Year 2 - Semester 1" (display)
   isLocked       Boolean @default(false) // locked once a batch has used it
@@ -262,7 +262,7 @@ model CurriculumTerm {
 
 - Seeded from the existing `AcademicYear` + `Semester` rows, ordered by level
   then semester.
-- A department's `semestersPerYear` (default 2) drives the generator; an admin
+- A department's `semesterCount` (default 2) drives the generator; an admin
   can add a 3rd semester or an internship term. Editing is refused on a term
   that any `Batch.currentTermId` has reached or passed (`isLocked`).
 
