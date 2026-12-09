@@ -33,8 +33,8 @@ export class QuizController {
   // Paid content — requires an active subscription.
   @Get(':id')
   @UseGuards(SubscriptionGuard)
-  getQuiz(@Param('id') id: string) {
-    return this.service.getQuiz(id);
+  getQuiz(@Param('id') id: string, @CurrentUser() user: RequestUser) {
+    return this.service.getQuiz(id, user.id);
   }
 
   // GET /api/v1/quizzes/:id/attempts/me — this user's past attempts
