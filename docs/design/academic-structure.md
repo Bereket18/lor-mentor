@@ -7,13 +7,16 @@
 that SITS AT a term; advancing a batch shifts that group forward and never
 recreates it; registration lands a student in an open batch whose current term
 matches the year and semester they pick; placement gates payment; a student's
-position is their own enrollment record (batch, term, status), so held-back
-students can sit at an earlier term than their batch; statuses are set by a
-person, never computed; advancing is one guarded transaction with a snapshot and
-an undo window; `REGISTRAR` is admin-class for sign-in but limited in powers and
-never touches payments.
+position is their own enrollment row (batch, term, status), kept as an
+**append-only ledger** - every promotion, move or status change closes the old row
+and opens a new one, so held-back students exist naturally; statuses are set by a
+person, never computed; advancing is one guarded transaction that closes/opens
+enrollment rows and keeps a `PromotionRun` used only for a bounded 24-hour undo;
+dropout and not-eligible reasons are confidential to the registrar and admins;
+production starts empty (no production backfill); `REGISTRAR` is admin-class for
+sign-in but limited in powers and never touches payments.
 
-### Required changes (owner, numbered)
+### Owner decisions at a glance
 
 1. **Registration and placement.** Student picks department, then year, then
    semester, then sees only open batches whose current term equals that
@@ -51,9 +54,10 @@ never touches payments.
 7. **Diagrams.** Two new Mermaid diagrams (a sequence diagram and a state
    diagram) in addition to the retained flow diagram. See section 0.
 8. **Change inventory and plan.** Every screen, endpoint and test that must
-   change, with file paths; then the additive migration and backfill plan
-   (`ACADEMIC_BATCHES_ENABLED` default false, dry-run), the delivery slices, the
-   test matrix, rollout/rollback and open questions. See sections 11-16.
+   change, with file paths; then the additive migration (no production backfill),
+   the dev-only dry-run helper, the delivery slices, the launch minimum and size
+   estimates, the test matrix, rollout/rollback and open questions. See sections
+   11-16.
 
 ---
 
@@ -75,7 +79,7 @@ flowchart TD
     PAY["Pays - active subscription"]
     OFF["Offerings for the enrollment term<br/>course x batch x term - teachers - materials"]
     ADV{"Registrar runs the advance wizard"}
-    PROMO["PromotionRun<br/>pointer moves - snapshot - 24h undo - 409 on race"]
+    PROMO["PromotionRun<br/>ledger close/open - snapshot for undo - 24h bounded undo - 409 on race"]
     HELD["Held back / NOT_ELIGIBLE<br/>stays at the old term"]
     MOVE["Repeat / transfer / defer / withdraw<br/>new enrollment row - history kept"]
     GRAD["Graduated batch<br/>read-only access window"]
@@ -120,7 +124,7 @@ sequenceDiagram
     Student->>App: Pay and open current-term content
     Admin->>App: Publish offerings with teachers and materials
     Admin->>App: Advance batch, preview and confirm in one transaction
-    App-->>App: Write PromotionRun snapshot, shift the batch pointer
+    App-->>App: Close/open enrollment rows, write PromotionRun, shift the batch pointer
     Admin->>App: Undo within 24 hours
     App-->>Student: New-term content, held-back students keep the old term
 ```
@@ -149,8 +153,8 @@ stateDiagram-v2
     end note
 
     note right of ACTIVE
-        Repeat or transfer: a new enrollment row is opened,
-        the old one is closed, history is kept.
+        Every status change, repeat or transfer closes the current row
+        and opens a new one - the ledger is the history.
     end note
 ```
 
@@ -206,8 +210,8 @@ Current (`apps/api/prisma/schema.prisma`):
 
 | Table | Meaning today | Fate |
 |---|---|---|
-| `Department:569` | programme | keep; add `batchNoun`, `semestersPerYear`, `allowEarlierTerms`, `graduatedAccessDays`, `accessPolicy` |
-| `AcademicYear:582` | study level Year 1..5 | keep as the level; add `levelNumber` (derived during backfill) |
+| `Department:569` | programme | keep; add `batchNoun`, `semestersPerYear`, `allowEarlierTerms`, `graduatedAccessDays`, `accessPolicy`, `studentMayChooseBatch` |
+| `AcademicYear:582` | study level Year 1..5 | keep as the level; add `levelNumber` (set by the setup wizard; a dev-only helper can derive it for existing dev data) |
 | `Semester:594` | curriculum slot under a level | keep; each becomes one `CurriculumTerm` |
 | `Course:606` | a course in a curriculum slot, one teacher | keep as the curriculum course; teacher becomes a default; offerings carry delivery |
 | `Material:631` | course content | keep; add `offeringId`, `shareWithLaterBatches`, `copiedFromMaterialId` |
@@ -215,9 +219,16 @@ Current (`apps/api/prisma/schema.prisma`):
 | `Subscription:413` | per-user months | unchanged |
 | `Announcement:875` | dead model | reuse in slice 5 (per batch/course) or drop |
 
-New tables (all additive): `CurriculumTerm`, `Batch`, `Enrollment`,
+New tables (all additive): `CurriculumTerm`, `Batch`, `Enrollment` (the ledger),
 `PromotionRun`, `CourseOffering`, `CourseOfferingTeacher`, `StudentCourseEnrollment`.
 Optional: `PlacementRequest`.
+
+**Production starts empty.** There is no production backfill: the live database
+is populated through the setup wizard (slice 1), and the college's first batch is
+created from scratch. A **dev-only dry-run helper** exists for local/staging
+fixtures and is never run in production. `User.departmentId`/`academicYearId`
+remain as derived display values until a later cleanup and are never
+authoritative after cutover.
 
 `AcademicYear`/`Semester` are **not renamed or dropped**. `CurriculumTerm` wraps
 a `Semester` so every existing `Course` keeps its `semesterId` and its content
@@ -308,19 +319,19 @@ model Enrollment {
   id            String @id @default(cuid())
   studentId     String
   batchId       String
-  termId        String                  // THE STUDENT'S OWN CURRENT TERM (may lag the batch)
+  termId        String                  // THE STUDENT'S OWN TERM (may lag the batch)
   status        EnrollmentStatus        // PENDING_PLACEMENT, ACTIVE, INACTIVE, DROPPED, NOT_ELIGIBLE, GRADUATED
-  reason        String?                 // required for NOT_ELIGIBLE; kept for the others
-  decidedBy     String?                 // the registrar/admin who set the status
-  decidedAt     DateTime?
-  effectiveFrom DateTime @default(now())
-  endedAt       DateTime?               // null = current position
+  reason        String?                 // confidential; required for NOT_ELIGIBLE
+  validFrom     DateTime @default(now())
+  validTo       DateTime?               // null = current row
+  promotionRunId String?                // set when this row was opened by an advance
+  actorId       String?                 // registrar/admin who wrote this row
   previousEnrollmentId String?          // chain for repeat/transfer/reinstate
   student User          @relation(...)
   batch   Batch         @relation(...)
   term    CurriculumTerm @relation(...)
   courses StudentCourseEnrollment[]
-  @@index([studentId, endedAt])
+  @@index([studentId, validFrom])
   @@index([batchId, termId, status])
 }
 ```
@@ -330,22 +341,28 @@ Constraint (raw SQL; Prisma cannot express a partial unique index):
 ```sql
 CREATE UNIQUE INDEX enrollment_one_current
   ON "Enrollment" ("studentId")
-  WHERE "endedAt" IS NULL;
+  WHERE "validTo" IS NULL;
 ```
 
-- A student has at most one **current** enrollment. Closed rows are the history.
+- **The enrollment table is the history ledger.** Every promotion, batch move or
+  status change **closes the current row** (`validTo`) and **opens a new row**
+  (`validFrom`, batch, term, status, reason, `promotionRunId`, `actorId`). Nothing
+  is mutated in place, so "which term was this student in on 2026-11-01" is an
+  ordinary query and fee/eligibility disputes are answerable.
+- A student has at most one **current** row (partial unique index); all earlier
+  rows stay for transcripts and audit.
 - **`termId` is per student.** The batch pointer is only the default used when a
-  new enrollment is created and when the advance wizard proposes a move. A
-  held-back student keeps `status = NOT_ELIGIBLE` (or is administratively left)
-  and an earlier `termId`; they are not dragged forward because the group moved.
+  new row is created and when the advance wizard proposes a move. A held-back
+  student keeps `status = NOT_ELIGIBLE` (or is administratively left) and an
+  earlier `termId`; they are not dragged forward because the group moved.
 - `PENDING_PLACEMENT` means "claimed a batch, not confirmed". Payment requires an
   `ACTIVE` enrollment (sections 4 and 5).
-- **How movement is written.** Advancing the batch updates `termId` in place for
-  the members who move and snapshots each one in the `PromotionRun` (the history
-  of an ordinary promotion). A change of batch (repeat, transfer) or leaving the
-  programme closes the current row (`endedAt`, status) and opens a new one with
-  `previousEnrollmentId` set. Either way, the student's position is always
-  answerable from the enrollment rows.
+- **`PromotionRun.snapshot` is only for undo**, never the source of history. The
+  ledger is the source of history; the snapshot lets the wizard know which rows
+  a run opened so it can revert exactly those.
+- A repeat or transfer is the same shape: close the old row, open a new one with
+  `previousEnrollmentId` and the new batch/term. A status change is also a close
+  and an open, carrying the reason; it never overwrites the old status.
 
 ---
 
@@ -375,18 +392,34 @@ Rules:
   return `409` "Your placement is not confirmed yet" while the current
   enrollment is `PENDING_PLACEMENT`. This closes audit scenario 2 (any email
   could claim any year and pay).
-- **A new account becomes `ACTIVE` by one of three paths:**
+- **A new account becomes `ACTIVE` by one of three paths** - each closes the
+  `PENDING_PLACEMENT` row and opens an `ACTIVE` row in the ledger:
   1. a `REGISTRAR`/`ADMIN` confirms or corrects it in `/admin/placements`;
   2. the chosen batch has `autoConfirm = true` and the account matches the
      college's rules, so placement is applied at registration;
   3. a roster CSV (slice 5) matches on student ID/name/email and auto-activates,
      leaving only exceptions in the queue.
-- **Correction, not deletion.** A registrar who moves a student ends the pending
-  enrollment and creates a new one in the chosen batch/term, with a reason. A
-  reject sets `DROPPED` with a reason and tells the account.
+- **Correction, not deletion.** A registrar who moves a student closes the
+  pending row (`validTo`) and opens a new one in the chosen batch/term, with a
+  reason. A reject closes the pending row and opens `DROPPED` with a reason and
+  tells the account.
 - The existing mismatch guard (department + year must agree) is kept, but it now
   also validates that the chosen batch is open and its current term matches
   (`apps/api/src/modules/auth/auth.service.ts:113-157`).
+- **Batch choice is registrar-first.** `Department.studentMayChooseBatch`
+  defaults to **false**. One matching open batch is shown filled in; several
+  matching batches with the setting off show "the college will assign your
+  batch", and the student waits in `PENDING_PLACEMENT` for the registrar. The
+  setting is per department and off by default.
+- **`autoConfirm` stays false by default.** It may be enabled only for a batch
+  that has a roster match (slice 5), and the match is still required. Without a
+  roster it is never turned on, and payment stays blocked.
+- **Empty states are explicit.** No open batch for the chosen term shows
+  "Registration is not open for this year and semester yet; contact the college
+  if you expected to register." A student with no batch sees a dedicated
+  "Waiting for the college to place you" page, never an empty dashboard. An
+  admin with zero batches sees "Create your first batch" with a CTA to the
+  setup wizard and `/admin/batches/new`.
 
 ---
 
@@ -410,6 +443,13 @@ Rules:
   subscription state, last login, and carry-over courses. They are sortable and
   filterable in the roster and the advance wizard; they never gate access by
   themselves.
+
+**Reasons are confidential.** `Enrollment.reason` (dropout, not-eligible, or any
+status note) is visible only to `REGISTRAR`, `ADMIN` and `SUPER_ADMIN`. Teachers
+see the status and whether a student is held, never the reason. Students see
+their own outcome and a contact line ("Contact the registrar"), never a reason
+written about another student. API serializers must strip `reason` for teacher
+and student responses; the status alone is safe to return.
 
 ### 5.2 Access rules per status (configuration with explicit defaults)
 
@@ -453,13 +493,20 @@ Reached from a batch (`/admin/batches/[id]` -> "Advance").
    - unresolved carry-overs flagged as warnings (section 7);
    - a **per-student override** to move a normally-held student forward or to
      hold a normally-moving one, each captured in the snapshot.
-4. **Confirm in one transaction.** The pointer moves, the movers' `termId`
-   advances, the run is written `COMMITTED` with its snapshot. Nothing iterates
-   outside the transaction.
+4. **Confirm in one transaction.** The batch pointer moves; for every mover the
+   current enrollment row is closed (`validTo`) and a new row is opened
+   (`validFrom`, new `termId`, `promotionRunId`); the run is written `COMMITTED`
+   with its snapshot. Nothing iterates outside the transaction.
 5. **`PromotionRun` snapshot.** A JSON record of member ids, per-student outcome
    (moved / held / left) and the next-term offerings/teachers at preview time.
-6. **Undo for 24 hours** (configurable): the pointer goes back, the movers'
-   `termId` is restored, and the run becomes `UNDONE`. Undo is itself audited.
+   It exists **only for undo**; the enrollment ledger is the history.
+6. **Undo for 24 hours** (configurable), **bounded to untouched students**: it
+   reverts only students whose enrollment row has not been touched since the run
+   (no later advance, manual move, status change or payment). The untouched are
+   reverted; the rest are listed in the result ("could not undo: N - moved or
+   paid since"). If every affected student is reverted the run is `UNDONE`; if
+   only some are, it is `UNDONE_PARTIAL` with the skipped list. Undo is itself
+   audited.
 7. **`409` on a concurrent advance.** See the guarded update below.
 
 ```
@@ -468,7 +515,7 @@ model PromotionRun {
   batchId       String
   fromTermId    String
   toTermId      String?               // null = graduation
-  status        PromotionStatus       // DRAFT, COMMITTED, UNDONE
+  status        PromotionStatus       // DRAFT, COMMITTED, UNDONE, UNDONE_PARTIAL
   snapshot      Json                  // member ids + outcomes + next-term offerings/teachers at preview time
   expectedFromTermId String           // optimistic lock, must equal Batch.currentTermId
   actorId       String
@@ -488,9 +535,9 @@ WHERE id = :batchId AND "currentTermId" = :expectedFromTermId AND status <> 'GRA
 -- affected rows 0 -> HTTP 409 "This batch was already advanced"
 ```
 
-Then, in the same transaction, the movers' enrollments get the new `termId`, the
-held/left members are left exactly as they were, and the `PromotionRun` is
-written `COMMITTED`.
+Then, in the same transaction, each mover's current row is closed and a new one
+opened; held/left members are left exactly as they were, and the `PromotionRun`
+is written `COMMITTED`.
 
 **Held-back students.** A student held at an earlier term keeps that `termId`,
 keeps read-only access to that term's materials, and is shown to the registrar
@@ -500,8 +547,9 @@ term), which closes the old enrollment and opens a new one with
 `previousEnrollmentId` set. This is the "repeater chooses" path from the audit.
 
 **Graduation.** `toTermId = null` at the end of the ordered list: batch status
-`GRADUATED`, the `ACTIVE` movers become `GRADUATED`, and read-only access
-continues for `Department.graduatedAccessDays`.
+`GRADUATED`, each `ACTIVE` mover's row is closed and a new row with status
+`GRADUATED` is opened, and read-only access continues for
+`Department.graduatedAccessDays`.
 
 ---
 
@@ -578,7 +626,8 @@ model CourseOfferingTeacher {
   sets — the audit's scenarios 3 and 6.
 - `Course.teacherId` stays as the default/curriculum owner; the offering list is
   the authoritative teaching set.
-- Materials attach to the offering: `Material.offeringId` (nullable, backfilled).
+- Materials attach to the offering: `Material.offeringId` (nullable; set when a
+  material is added to an offering).
 - Copy-forward: "copy last batch's materials" clones rows, setting
   `copiedFromMaterialId`, so edits never leak between batches.
 - Sharing: `Material.shareWithLaterBatches Boolean @default(true)` and
@@ -635,6 +684,11 @@ Keep the `Role` enum (add `REGISTRAR`) and add a single
 - `REGISTRAR` is admin-class for sign-in (`apps/api/src/modules/auth/auth-policy.ts:261`)
   and for the audit trail (`apps/api/src/modules/audit/audit-action.util.ts:146`,
   `audit.interceptor.ts:193`), but not for content download or money.
+- **Bulk actions carry the actor and the filter.** Bulk placement confirm,
+  bulk status change and an advance each write an audit entry with the
+  `actorId`, the filter used (department, batch, status, search), the affected
+  count and the result. A bulk confirm is never one opaque write with no record
+  of who selected whom.
 
 ### 10.3 Every `@Roles(...)` site and the registrar decision
 
@@ -681,6 +735,30 @@ Keep the `Role` enum (add `REGISTRAR`) and add a single
 Default registrar UI: `/admin/batches`, `/admin/placements`, `/admin/terms`.
 No payments, users-management, plans, banks, moderation, anatomy, audit.
 
+### 10.5 Login, session and password-only rules the registrar joins
+
+These must all be changed together; adding the enum alone is not enough:
+
+1. `auth-policy.ts:261 isAdminRole` -> `REGISTRAR` is a password-only account
+   and is refused passwordless email links (`passwordless.service.ts:163,280`).
+2. `google-auth.service.ts` / OAuth admin refusal and link rules -> registrar is
+   admin-class, so Google sign-in is refused for it like ADMIN.
+3. `auth.service.ts` password login + `sessionVersion` revocation + refresh
+   rotation/denylist -> unchanged code, but a registrar session is covered by
+   the same rules; a password reset still revokes every prior refresh token.
+4. `admin-login` page and its sign-in route -> accept `REGISTRAR`, still reject
+   `STUDENT`/`TEACHER`; the student login directs a registrar to the admin page.
+5. `route-access.ts` `ADMIN_ROLES`/`isAllowed`/`homeFor` -> `/admin` allowed and
+   home is `/admin/batches`.
+6. `api.ts` sessionless-page list already includes `/admin-login`; no change.
+7. `audit-action.util.ts`/`audit.interceptor.ts` `isAdminRole` -> registrar
+   actions are audited as admin actions.
+8. `subscription.guard.ts` / `ensureActiveForStudent` staff bypass -> registrar
+   is never bounced by a subscription check.
+9. `admin/users` `creatableRoles` -> registrar cannot mint accounts.
+10. Section 10.3 role matrix: every `@Roles` site is asserted for registrar
+    allow/deny, and section 14 has the dedicated role test matrix.
+
 ---
 
 ## 11. Change inventory: screens, endpoints and tests (change 8)
@@ -707,7 +785,7 @@ No payments, users-management, plans, banks, moderation, anatomy, audit.
 | `apps/api/src/modules/flashcards/*`, `quiz/*`, `progress/*` | Carry-over read rules (keep history, read-only). |
 | `apps/api/src/common/constants/roles.ts` | Add `REGISTRAR`, `ADMIN_CLASS_ROLES`, `STAFF_ROLES` (`:8-11`). |
 | `apps/api/src/common/access-control.ts` (new) | Capability map + `@RequiresCapability`. |
-| `apps/api/src/modules/batches/*`, `enrollments/*`, `promotions/*`, `curriculum-terms/*`, `offerings/*` (new) | Batch CRUD/open/close and available-for-registration; placement; advance/undo; per-student courses; term editor; offering CRUD. |
+| `apps/api/src/modules/batches/*`, `enrollments/*`, `promotions/*`, `curriculum-terms/*`, `offerings/*` (new) | Batch CRUD/open/close and available-for-registration; placement (single and bulk confirm); advance/undo; per-student courses; term editor; offering CRUD. |
 
 ### 11.2 Web
 
@@ -717,7 +795,7 @@ No payments, users-management, plans, banks, moderation, anatomy, audit.
 | `apps/web/src/lib/route-access.ts` | `ADMIN_ROLES` (`:21`) and `homeFor`/`isAllowed` (`:33-53`) include `REGISTRAR`. |
 | `apps/web/src/app/(app)/admin/page.tsx` | Nav tiles per role. |
 | `apps/web/src/app/(app)/admin/batches/*` (new) | Batch list, detail, roster, the advance wizard, undo, past runs. |
-| `apps/web/src/app/(app)/admin/placements/*` (new) | The `PENDING_PLACEMENT` queue; confirm/correct/reject. |
+| `apps/web/src/app/(app)/admin/placements/*` (new) | The `PENDING_PLACEMENT` queue; confirm/correct/reject; bulk confirm with the filter shown. |
 | `apps/web/src/app/(app)/admin/courses/page.tsx` | Add the setup wizard path (department/year/semester/course) and offering/teacher editing; the drill-down (`:26,89-176,204-226`) is retained. |
 | `apps/web/src/app/(app)/admin/users/page.tsx` | Status controls, placement, `creatableRoles`, status/batch filters. |
 | `apps/web/src/app/(app)/admin/plans/page.tsx` | Wizard step: seed/create plans. |
@@ -741,86 +819,127 @@ No payments, users-management, plans, banks, moderation, anatomy, audit.
 | `apps/api/src/modules/users/users.service.spec.ts` | Placement and status changes. |
 | `apps/web/e2e/auth.spec.ts` | Register flow department -> year -> semester -> batch. |
 | `apps/api/src/modules/payments/*` | Payment blocked until `ACTIVE` placement. |
-| **New**: `apps/api/src/modules/promotions/promotions.race.spec.ts`, `visibility.matrix.spec.ts`, `held-back.spec.ts`, `apps/api/prisma/backfill.verify.spec.ts` | Advance/undo races, visibility per status, held-back, backfill verification (section 14). |
+| **New**: `apps/api/src/modules/promotions/promotions.race.spec.ts`, `visibility.matrix.spec.ts`, `held-back.spec.ts`, `ledger.spec.ts`, `apps/api/prisma/dev-backfill.spec.ts` | Advance/undo races, ledger integrity, visibility per status, held-back, dev-only dry-run helper (section 14). |
 
 ---
 
-## 12. Additive migration and backfill (`ACADEMIC_BATCHES_ENABLED`, default false)
+## 12. Additive migration (no production backfill)
 
 One Prisma migration, no drops and no renames. Existing NOT NULL columns stay
 nullable or defaulted; forward-only per the repo's migration style. Feature-flag
 reads mean zero behaviour change on deploy.
 
-1. **CurriculumTerm**: one per existing `AcademicYear` + `Semester`, sequenced
-   by level then semester; marked `isLocked` (already used).
-2. **Batch**: one synthetic legacy batch per `(department, study level)`, `code`
-   `LEGACY-<level>`, `collegeCode` null, `displayName` `Legacy <dept> <Year>`,
-   `currentTermId` = the first term of that level, status `ACTIVE`,
-   `isOpen = false`, `autoConfirm = false`.
-3. **Enrollment**: one `ACTIVE` row per existing student mapping
-   `(User.departmentId, User.academicYearId)` to the legacy batch, with
-   `termId` = the student's current level term and `endedAt` null.
-4. **CourseOffering**: one per existing `Course`, batch = legacy batch for the
-   course's level, term = the matching `CurriculumTerm`; copy `isPublished`.
-5. **CourseOfferingTeacher**: from `Course.teacherId`.
-6. **Material.offeringId**: the offering created for its course.
-7. **Dry-run report**: counts per department, students without a department,
-   students with a year but no matching term, courses without a semester, terms
-   already locked — emitted as a JSON artifact before the flag is enabled. The
-   flag stays off until the report matches the live invariants.
-
-Until the flag is on, every existing code path runs unchanged and the new tables
-are inert.
+- **Production starts empty.** The live database is populated through the setup
+  wizard (slice 1); there is no conversion of real students, courses or years.
+  This removes the riskiest part of the earlier plan.
+- **Dev-only helper.** A `backfill:dry-run` script can populate a local or
+  staging fixture database from the old `Department`/`AcademicYear`/`Semester`
+  rows for testing. It is never run in production, prints counts (students
+  without a department, courses without a semester, terms already locked), and
+  does not write unless `--apply` is passed and the environment is not
+  production.
+- **Legacy fields.** `User.departmentId`/`academicYearId` stay as derived display
+  values until a later cleanup; they are not read for authorization after
+  cutover.
+- **Migration contents:** the enums, tables and columns in sections 2-8, raw SQL
+  for `CREATE UNIQUE INDEX enrollment_one_current ON "Enrollment" ("studentId")
+  WHERE "validTo" IS NULL`, and `ACADEMIC_BATCHES_ENABLED` default false.
+- **Rollback:** turn the flag off - old paths still work and no data is
+  destroyed. The new tables are dropped only in a later cleanup migration.
 
 ---
 
-## 13. Delivery slices
+## 13. Launch minimum and delivery slices
 
-1. **Schema, backfill and setup wizard** for departments, years, semesters,
-   courses and plans. Migration + backfill script + dry-run + the wizard that
-   makes first-time setup realistic (the audit's scenario 1). Flag off.
-2. **Admin UI + `REGISTRAR`.** Role, admin-class rules, capability map, batch
-   list/detail and open/close, placements queue and the `/admin/terms` editor;
-   sidebar. Flag off.
-3. **Student side and visibility.** Department -> year -> semester -> batch
-   registration, the placement-waiting page, the payment gate, current/earlier
-   term rendering and the per-status access policy. Flag on in staging.
-4. **Offerings, teachers, materials, copy-forward.** Offering CRUD, co-teaching,
-   `CourseOfferingTeacher`, per-material and per-course sharing, copy-forward,
-   and the per-student course enrollment (carry-over, drop).
-5. **Roster import, reports, graduation.** CSV import (auto-match and
-   auto-activate), per-batch payments and enrolment export, graduation access
-   window and the graduated read-only state.
+**Launch minimum (batch 1 end to end):**
 
-The advance wizard and `PromotionRun` land in slice 2 for the admin path, with
-the full preview/undo/race tests in slice 3.
+- the setup wizard for departments, years (with their semesters), courses and
+  subscription plans;
+- batches, registration and placement, including **bulk confirm** so a registrar
+  clicks once for 150 students;
+- offerings with teachers;
+- student visibility driven by the enrollment ledger;
+- a basic advance wizard (preview, confirm, snapshot, bounded undo).
+
+That is slices 1-3, with the basic advance wizard landing in 2 and hardened in 3.
+
+**After launch (first semester):** roster import, reports/exports, graduation
+rules, copy-forward polish, announcements, and richer teacher roster/progress
+views.
+
+**Slices and size estimates** (order-of-magnitude, +/-30%; "files" includes
+tests; "tests" counts cases):
+
+| Slice | Scope | Migration | API files | Web files | Tests |
+|---|---|---|---|---|---|
+| 1 | Schema, services/guards, setup wizard, ledger + race tests | 1 | 30-40 | 8-10 | 30-40 |
+| 2 | `REGISTRAR`, batches, placements + bulk confirm, terms editor, advance wizard | 1 | 18-24 | 12-16 | 20-25 |
+| 3 | Registration/placement UX, payment gate, term visibility, status policy | 0 | 12-16 | 8-12 | 15-20 |
+| 4 | Offerings, co-teaching, materials/copy-forward/sharing, per-student courses | 0-1 | 15-20 | 10-14 | 10-15 |
+| 5 | Roster import, reports, graduation | 0-1 | 12-16 | 8-10 | 10-15 |
+
+Slice detail:
+
+1. **Schema, services, setup wizard.** Additive migration, `CurriculumTerm`,
+   `Batch`, `Enrollment` ledger, `PromotionRun`, `CourseOffering`,
+   `CourseOfferingTeacher`, `StudentCourseEnrollment`; services and guards; the
+   wizard that creates a department, years with their semesters, courses and
+   plans. **Stop here** after the migration SQL and the endpoint table (method,
+   path, roles, throttles) are written and gates are green.
+2. **Admin UI + registrar.** Role and admin-class rules, capability map, batch
+   list/detail and open/close, placement queue with bulk confirm, terms editor,
+   sidebar, advance wizard (preview/confirm/undo).
+3. **Student side.** Department -> year -> semester -> batch registration, the
+   waiting page, the payment gate, current/earlier/future rendering, the
+   per-status access policy and the empty states.
+4. **Offerings and content.** Offering CRUD, co-teaching, materials,
+   copy-forward, sharing flags, per-student course add/drop and carry-over
+   behaviour.
+5. **After-launch.** Roster CSV import, per-batch payment/enrolment export,
+   graduation access window, announcements, richer teacher roster/progress.
 
 ---
 
 ## 14. Test matrix
 
+- **Ledger integrity:** every promotion, batch move and status change closes the
+  current row and opens a new one; a second current row is rejected by the
+  partial unique index; "which term on date X" resolves from the ledger; the
+  `PromotionRun` snapshot is not required to answer it.
 - **Advance/undo races:** two concurrent advances -> exactly one commits, the
-  second `409`; undo inside/outside the 24h window; undo restores only the
-  enrollments this run moved and reopens only the rows it closed.
-- **Held-back students:** a `NOT_ELIGIBLE` student keeps the old `termId` and
-  its materials after an advance; can later be moved into any batch sitting at
-  that term; the preview lists them with their reason.
-- **Visibility matrix per status:** for each of `ACTIVE`, `INACTIVE`,
-  `NOT_ELIGIBLE`, `DROPPED`, `GRADUATED`, `PENDING_PLACEMENT`, assert current
-  term, earlier terms, pay and window exactly as section 5.2; earlier terms
-  shown/hidden per `allowEarlierTerms`; future never shown; earlier-batch
-  materials honoured per file/course flag.
+  second `409`; undo inside and outside the 24h window; bounded undo reverts only
+  untouched students, lists the rest, and records `UNDONE` vs `UNDONE_PARTIAL`;
+  undo never overwrites a later move, status change or payment.
+- **Held-back students:** a `NOT_ELIGIBLE` student keeps the old `termId` and its
+  materials after an advance; can later be moved into any batch sitting at that
+  term; the preview lists them with their (confidential) reason.
+- **Visibility matrix per status:** for `ACTIVE`, `INACTIVE`, `NOT_ELIGIBLE`,
+  `DROPPED`, `GRADUATED`, `PENDING_PLACEMENT`, assert current term, earlier
+  terms, pay and window exactly as section 5.2; earlier terms shown/hidden per
+  `allowEarlierTerms`; future never shown; earlier-batch materials honoured per
+  file/course flag.
+- **Reason confidentiality:** registrar/admin responses include `reason`;
+  teacher and student responses omit it; a teacher sees the status but not the
+  reason; a student sees only their own outcome and the contact line.
 - **Role matrix:** a table test over every `@Roles` site asserting `REGISTRAR`
-  allowed/denied; auth rules (password-only, admin-login, route-access,
-  subscription bypass); registrar denied on every payments/plans route.
-- **Placement and gating:** registration shows only matching open batches; a
-  student cannot create a payment while `PENDING_PLACEMENT`; can pay after
-  `ACTIVE`; auto-confirm and roster match both activate.
+  allowed/denied; login/session/password-only rules (10.5) - password-only,
+  passwordless refusal, Google refusal, admin-login accepts registrar, `/admin`
+  gate, `homeFor`, audit class, subscription bypass; registrar denied on every
+  payments/plans route.
+- **Bulk audit:** bulk confirm and bulk status change record actor, filter,
+  count and result.
+- **Placement and gating:** registration shows only matching open batches;
+  `studentMayChooseBatch=false` with several matches leaves the student pending
+  for registrar assignment; a student cannot create a payment while
+  `PENDING_PLACEMENT`; can pay after `ACTIVE`; auto-confirm is off unless a
+  roster match exists.
+- **Empty states:** a student with no batch sees the waiting page (not an empty
+  dashboard); an admin with no batches sees the create-first-batch CTA; no open
+  batch shows the registration-closed message.
 - **Carry-over:** unresolved carry-over warns but does not block an advance;
   materials/quizzes/flashcards/progress behave per the table in section 7.
-- **Backfill verification:** per-department counts equal current students; no
-  student without an enrollment; every course has one offering; foreign-key
-  integrity; dry-run output stable.
+- **Dev-only backfill helper:** dry-run is stable, refuses production, and writes
+  nothing without `--apply`.
 - **Regression:** existing API jest + e2e and web unit stay green with the flag
   off.
 
@@ -828,11 +947,14 @@ the full preview/undo/race tests in slice 3.
 
 ## 15. Rollout and rollback
 
-- Deploy the migration (inert), run the backfill dry-run on staging, compare,
-  then seed the new tables; enable `ACADEMIC_BATCHES_ENABLED` in staging, run the
-  full gate matrix and the Playwright lifecycle through the flag; enable in
-  production per environment.
-- Rollback: turn the flag off — the old `departmentId`/`academicYearId` paths
+- Deploy the migration (inert). Production starts empty: run the setup wizard to
+  create the college's departments, years/semesters, courses and plans, then one
+  test batch. On staging, the dev-only helper may seed fixtures; it is never run
+  in production.
+- Enable `ACADEMIC_BATCHES_ENABLED` in staging, run the full gate matrix and the
+  Playwright lifecycle through the flag; then enable it in production per
+  environment after the setup wizard and first batch are verified.
+- Rollback: turn the flag off - the old `departmentId`/`academicYearId` paths
   still work and no data was destroyed. The new tables are dropped only in a
   later, separate cleanup migration once the flag has run clean for a semester.
 
@@ -840,27 +962,26 @@ the full preview/undo/race tests in slice 3.
 
 ## 16. Open questions
 
-1. Does the college have a **student roster with ID numbers**? If yes, placement
-   becomes a match; if no, registrar confirmation (or `autoConfirm`) is the only
-   path.
-2. **Auto-confirm policy:** which batches may set `autoConfirm = true`, and what
-   checks must a self-registration pass before it is placed without a registrar?
-3. **INACTIVE and NOT_ELIGIBLE access defaults.** This design keeps read-only
+1. Does the college have a **student roster with ID numbers**? A roster match is
+   the only path that may enable `autoConfirm`.
+2. **Years per department** and whether Medicine includes an internship year
+   (often six years) - it only affects the generated term list.
+3. **Who sets the statuses:** only the registrar, or also department heads? The
+   design gives it to `REGISTRAR` and `ADMIN`/`SUPER_ADMIN`; department heads do
+   not exist as a role yet.
+4. **INACTIVE and NOT_ELIGIBLE access defaults.** This design keeps read-only
    access for both (section 5.2). Does the college want to cut `INACTIVE` off
    earlier, or cap `NOT_ELIGIBLE` at the held term only?
-4. **Carry-over quizzes.** Should a carried-over student be allowed new attempts
+5. **Carry-over quizzes.** Should a carried-over student be allowed new attempts
    on a course that is no longer in the current offering, or is read-only
    history enough?
-5. **Two batches at one term.** If two open batches sit at the same
-   year+semester, should the student choose, or should it be yes/no (registrar
-   assigns)? The design shows both.
-6. **Years per department** and whether Medicine includes an internship year
-   (often six years) — it only affects the generated term list.
-7. **Batch noun and defaults.** Is `Department.batchNoun` enough, or does the
-   college want a fixed global word? Suggested `code` default `{intakeYear}-A`.
-8. **Roster CSV format** for slice 5 (columns, encoding, who may upload, whether
-   a match always activates or only queues).
-9. **Calendar year for the existing students** during backfill (e.g. 2025/26).
-10. Whether `REGISTRAR` should also see **support tickets** (design default: no,
-    add a capability later).
-11. Staging details still outstanding (VPS, domain, deployer, Resend, Chapa).
+6. **Batch noun and code format.** Is `Department.batchNoun` enough, or a fixed
+   global word? Suggested `code` default `{intakeYear}-A`.
+7. **Does any department want `studentMayChooseBatch = true`?** The default is
+   false (registrar assigns); this is the only place a student would pick.
+8. **Roster CSV format** (columns, encoding, who may upload, whether a match
+   always activates or only queues).
+9. Whether `REGISTRAR` should also see **support tickets** (design default: no,
+   add a capability later).
+10. Staging details still outstanding (VPS size/OS, domain and subdomains, who
+    deploys, Resend, Chapa).
