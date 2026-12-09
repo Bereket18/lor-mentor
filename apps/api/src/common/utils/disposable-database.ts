@@ -9,7 +9,9 @@
  * Accepted:
  *  - any database name containing e2e / test / disposable / qa (local and CI
  *    throwaway databases);
- *  - exactly `lor_mentor_ci`, the api:e2e job's database.
+ *  - exactly `lor_mentor_ci`, the api:e2e job's database;
+ *  - exactly `lor_course_visibility`, the course/material visibility matrix's
+ *    local disposable database (it does not contain a keyword above).
  *
  * The name is parsed from the URL's path, so a host or query string that
  * happens to contain "test" cannot open the gate. A plain `lor_mentor` is
@@ -24,7 +26,11 @@ export function isDisposableDatabaseUrl(url: string | undefined | null): boolean
     return false;
   }
   if (!name) return false;
-  return /(e2e|test|disposable|qa)/i.test(name) || name === 'lor_mentor_ci';
+  return (
+    /(e2e|test|disposable|qa)/i.test(name) ||
+    name === 'lor_mentor_ci' ||
+    name === 'lor_course_visibility'
+  );
 }
 
 /**
