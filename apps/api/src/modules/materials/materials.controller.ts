@@ -72,8 +72,11 @@ export class MaterialsController {
   // GET /api/v1/materials?courseId=xxx
   @Get()
   @UseGuards(JwtAuthGuard)
-  findByCourse(@Query('courseId') courseId: string) {
-    return this.service.findByCourse(courseId);
+  findByCourse(
+    @Query('courseId') courseId: string,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.service.findByCourse(courseId, user.id);
   }
 
   @Get(':id/ai-status')
@@ -92,8 +95,8 @@ export class MaterialsController {
 
   @Get(':id')
   @UseGuards(JwtAuthGuard)
-  findOne(@Param('id') id: string) {
-    return this.service.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() user: RequestUser) {
+    return this.service.findOne(id, user.id);
   }
 
   // ── THE SECURE FILE SERVING ENDPOINT ────────────────────────────
