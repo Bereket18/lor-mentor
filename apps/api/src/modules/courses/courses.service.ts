@@ -8,6 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CreateCourseDto } from './dto/create-course.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
 import {
+  PUBLIC_COURSE_SELECT,
   PUBLIC_COURSE_WHERE,
   canOpenCourse,
   courseWhereForActor,
@@ -30,6 +31,11 @@ export class CoursesService {
   // course-visibility.ts). Authentication is optional here on purpose so the
   // public pages do not break; the rule only tightens for a real signed-in
   // student/teacher/admin.
+  //
+  // The response shape is the public catalogue (PUBLIC_COURSE_SELECT): the id
+  // the link needs and the display text only. No teacher object/email, no
+  // material counts, no internal foreign keys or timestamps — for every caller,
+  // because this is a public endpoint.
   async findBySemester(semesterId: string, userId?: string | null) {
     const actor = await this.actorFor(userId);
     const where = actor ? courseWhereForActor(actor) : PUBLIC_COURSE_WHERE;
@@ -37,10 +43,7 @@ export class CoursesService {
     return this.prisma.course.findMany({
       where: { semesterId, ...where },
       orderBy: { sortOrder: 'asc' },
-      include: {
-        teacher: { select: { id: true, fullName: true } },
-        _count: { select: { materials: this.materialCount(actor) } },
-      },
+      select: PUBLIC_COURSE_SELECT,
     });
   }
 
@@ -154,6 +157,7 @@ export class CoursesService {
             type: true,
             youtubeUrl: true,
             isSample: true,
+            isPublished: true,
             sortOrder: true,
             createdAt: true,
             uploadedBy: true,

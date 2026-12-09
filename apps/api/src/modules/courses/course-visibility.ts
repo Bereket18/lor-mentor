@@ -84,6 +84,22 @@ export const PUBLIC_COURSE_WHERE = {
   isArchived: false,
 } as const satisfies Prisma.CourseWhereInput;
 
+/**
+ * The ONLY fields the public list `GET /courses?semesterId` may return, for a
+ * guest and for a signed-in caller alike. It is a catalogue: the course id the
+ * link needs plus display text. Deliberately absent are the `teacher` object
+ * (and its email), `_count.materials`, the internal `semesterId` / `teacherId`
+ * foreign keys, the archive/publish flags and the audit timestamps — none are
+ * needed to render a public course link, and each is either an internal id or
+ * staff-only information. Changing this list is a public-contract change.
+ */
+export const PUBLIC_COURSE_SELECT = {
+  id: true,
+  title: true,
+  description: true,
+  coverImage: true,
+} as const satisfies Prisma.CourseSelect;
+
 /** A where-fragment that matches no rows, for "this actor may see nothing". */
 const MATCHES_NOTHING: Prisma.CourseWhereInput = { id: { in: [] } };
 

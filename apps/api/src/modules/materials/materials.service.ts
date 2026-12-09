@@ -72,6 +72,7 @@ export class MaterialsService {
         type: true,
         youtubeUrl: true,
         isSample: true,
+        isPublished: true,
         sortOrder: true,
         createdAt: true,
         uploadedBy: true,
