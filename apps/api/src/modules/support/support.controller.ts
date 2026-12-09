@@ -17,6 +17,7 @@ import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { UserThrottlerGuard } from '../../common/guards/user-throttler.guard';
+import { NoStoreInterceptor } from '../../common/interceptors/no-store.interceptor';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { RequestUser } from '../../common/types/request-user';
 import { SupportService } from './support.service';
@@ -43,6 +44,7 @@ import {
  * caller is unauthenticated — so the limit is user-aware, never purely per IP.
  */
 @Controller('support')
+@UseInterceptors(NoStoreInterceptor)
 @UseGuards(JwtAuthGuard)
 export class SupportController {
   constructor(

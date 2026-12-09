@@ -14,6 +14,10 @@ import { resolveApiOrigin } from "./api-base";
 export interface SupportPublicInfo {
   /** `null` when the college has not configured a dedicated mailbox. */
   supportEmail: string | null;
+  /** `null` when the college has not published a phone number. */
+  supportPhone: string | null;
+  /** `null` when the college has not published office hours. */
+  supportHours: string | null;
   /** True shows the draft-guidance notice; the API default is true. */
   draftBanner: boolean;
 }
@@ -21,6 +25,8 @@ export interface SupportPublicInfo {
 /** Used when the endpoint is unreachable: safe defaults, never a blank page. */
 export const SUPPORT_PUBLIC_FALLBACK: SupportPublicInfo = {
   supportEmail: null,
+  supportPhone: null,
+  supportHours: null,
   draftBanner: true,
 };
 
@@ -31,8 +37,14 @@ export function normaliseSupportPublicInfo(value: unknown): SupportPublicInfo {
   const record = (value ?? {}) as Record<string, unknown>;
   const email =
     typeof record.supportEmail === "string" ? record.supportEmail.trim() : "";
+  const phone =
+    typeof record.supportPhone === "string" ? record.supportPhone.trim() : "";
+  const hours =
+    typeof record.supportHours === "string" ? record.supportHours.trim() : "";
   return {
     supportEmail: email || null,
+    supportPhone: phone || null,
+    supportHours: hours || null,
     draftBanner: record.draftBanner !== false,
   };
 }

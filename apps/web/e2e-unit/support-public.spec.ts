@@ -16,7 +16,12 @@ test.describe("normaliseSupportPublicInfo", () => {
         supportEmail: "support@lormentor.com",
         draftBanner: false,
       }),
-    ).toEqual({ supportEmail: "support@lormentor.com", draftBanner: false });
+    ).toEqual({
+      supportEmail: "support@lormentor.com",
+      supportPhone: null,
+      supportHours: null,
+      draftBanner: false,
+    });
   });
 
   test("treats a missing or blank mailbox as no mailbox", () => {
@@ -39,6 +44,17 @@ test.describe("normaliseSupportPublicInfo", () => {
     ).toBe("a@b.com");
   });
 
+  test("passes through optional phone and office hours, trimming them", () => {
+    const info = normaliseSupportPublicInfo({
+      supportPhone: "  +251913398780 ",
+      supportHours: "  Mon-Fri 08:00-17:00 EAT ",
+    });
+    expect(info.supportPhone).toBe("+251913398780");
+    expect(info.supportHours).toBe("Mon-Fri 08:00-17:00 EAT");
+    expect(normaliseSupportPublicInfo({}).supportPhone).toBeNull();
+    expect(normaliseSupportPublicInfo({ supportPhone: 42 }).supportPhone).toBeNull();
+  });
+
   test("shows the draft banner unless the API explicitly hides it", () => {
     expect(normaliseSupportPublicInfo({}).draftBanner).toBe(true);
     expect(normaliseSupportPublicInfo({ draftBanner: true }).draftBanner).toBe(
@@ -56,6 +72,8 @@ test.describe("normaliseSupportPublicInfo", () => {
   test("the fallback is the safe default (banner shown, no mailbox)", () => {
     expect(SUPPORT_PUBLIC_FALLBACK).toEqual({
       supportEmail: null,
+      supportPhone: null,
+      supportHours: null,
       draftBanner: true,
     });
   });

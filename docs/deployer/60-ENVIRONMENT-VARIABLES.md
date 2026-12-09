@@ -193,6 +193,8 @@ at boot: they only deliver to the account owner. See [docs/deployer/50-INTEGRATI
 | Name | Purpose | Req | Exp | Where the value comes from | Staging vs production |
 |---|---|---|---|---|---|
 | `SUPPORT_EMAIL` | Inbox for new-ticket notifications; blank falls back to `SMTP_FROM`. Also shown in the "email us directly" line on the public `/help` page | O | S | The college's support mailbox | Same |
+| `SUPPORT_PHONE` | Optional phone shown on the public `/help` page. Blank hides the line. Single line, max 120 chars | O | S | The college's support number | Same |
+| `SUPPORT_HOURS` | Optional office hours shown with the phone, e.g. `Mon-Fri 08:00-17:00 EAT`. Single line, max 120 chars | O | S | The college's office hours | Same |
 | `SUPPORT_FAQ_DRAFT_BANNER` | `true`/`false`; shows the "these articles are still a draft" notice on the help pages. Default `true` when unset | O | S | `false` once the college has approved the wording | Same |
 | `SUPPORT_UPLOAD_DIR` | Private directory for ticket attachment images | O (`uploads/support`) | S | Compose sets `/app/apps/api/uploads/support` (the `support_uploads` volume) | Same |
 | `SUPPORT_RETENTION_ENABLED` | `true`/`false`; runs attachment retention in the API's hourly cleanup sweep under an advisory lock. Default `false` | O | S | `true` only after the dry run in §4.6 looks right | Same |

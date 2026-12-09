@@ -15,6 +15,8 @@ describe('SupportPublicController', () => {
 
     expect(result).toEqual({
       supportEmail: 'support@lormentor.com',
+      supportPhone: null,
+      supportHours: null,
       draftBanner: true,
     });
   });
@@ -28,6 +30,17 @@ describe('SupportPublicController', () => {
     expect(
       controller({ SUPPORT_EMAIL: '  help@example.com  ' }).info().supportEmail,
     ).toBe('help@example.com');
+  });
+
+  it('returns the optional phone and office hours, or null when unset', () => {
+    const withContact = controller({
+      SUPPORT_PHONE: ' +251913398780 ',
+      SUPPORT_HOURS: ' Mon-Fri 08:00-17:00 EAT ',
+    }).info();
+    expect(withContact.supportPhone).toBe('+251913398780');
+    expect(withContact.supportHours).toBe('Mon-Fri 08:00-17:00 EAT');
+    expect(controller({}).info().supportPhone).toBeNull();
+    expect(controller({ SUPPORT_PHONE: '  ' }).info().supportPhone).toBeNull();
   });
 
   it('hides the draft banner only when it is explicitly "false"', () => {
@@ -46,6 +59,11 @@ describe('SupportPublicController', () => {
       SUPPORT_FAQ_DRAFT_BANNER: 'true',
     }).info();
 
-    expect(Object.keys(result).sort()).toEqual(['draftBanner', 'supportEmail']);
+    expect(Object.keys(result).sort()).toEqual([
+      'draftBanner',
+      'supportEmail',
+      'supportHours',
+      'supportPhone',
+    ]);
   });
 });

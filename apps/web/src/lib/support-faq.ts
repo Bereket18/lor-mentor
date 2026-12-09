@@ -140,9 +140,21 @@ export const SUPPORT_FAQ_ARTICLES: FaqArticle[] = [
     question: "I cannot sign in to my account.",
     answer: [
       "Use the password-reset link on the sign-in page and check your spam folder for the email. If you registered but never verified your address, follow the verification link in the original email.",
-      "If the reset email does not arrive, or the account says it is inactive, open a ticket from a working account if you have one — or ask the college office to contact support on your behalf. Never send your password in a ticket.",
+      "Still locked out? Work through this list: (1) check the spam and promotions folders; (2) on the sign-in page, request a new code or the email sign-in link; (3) if the password is wrong, use Forgot password to reset it; (4) check the address is spelled exactly as you registered it; (5) open the help centre from the sign-in page. If none of that works, phone or visit the college office - they can verify who you are in person.",
+      "If the reset email does not arrive, or the account says it is inactive, open a ticket from a working account if you have one - or ask the college office to contact support on your behalf. Never send your password in a ticket.",
     ],
-    keywords: ["login", "sign in", "password", "reset", "inactive", "verify"],
+    keywords: [
+      "login",
+      "sign in",
+      "password",
+      "reset",
+      "inactive",
+      "verify",
+      "locked out",
+      "spam",
+      "new code",
+      "email link",
+    ],
   },
   {
     id: "change-details",

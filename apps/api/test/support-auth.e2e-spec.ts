@@ -412,6 +412,26 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       });
     });
 
+    describe('status transitions', () => {
+      it('keeps a RESOLVED ticket resolved when staff reply afterwards', async () => {
+        // Real HTTP regression: a staff reply after an admin resolved the
+        // ticket used to flip it back to AWAITING_STUDENT.
+        const ticket = await seedTicket(users.a.id, { status: 'RESOLVED' });
+
+        await request(app.getHttpServer())
+          .post(`/api/v1/admin/support/tickets/${ticket.id}/messages`)
+          .set('Cookie', await cookieFor(users.admin.id))
+          .send({ body: 'Following up after resolve.' })
+          .expect(201);
+
+        const staffView = await request(app.getHttpServer())
+          .get(`/api/v1/admin/support/tickets/${ticket.id}`)
+          .set('Cookie', await cookieFor(users.admin.id))
+          .expect(200);
+        expect((staffView.body as { status: string }).status).toBe('RESOLVED');
+      });
+    });
+
     describe('payments', () => {
       it("refuses another student's payment", async () => {
         const plan =
