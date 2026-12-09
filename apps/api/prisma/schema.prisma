@@ -572,6 +572,10 @@ model Department {
   description String?
   coverImage  String?
   isArchived  Boolean  @default(false)
+  // Number of semesters each academic year of this programme has. Creating an
+  // academic year provisions this many semesters (Semester 1..N). Default 2
+  // matches every Lorcan programme and every pre-existing row.
+  semesterCount Int    @default(2)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -636,6 +640,10 @@ model Material {
   filePath   String?
   youtubeUrl String?
   isSample   Boolean      @default(false)
+  // Material-level published state, independent of the course. A student never
+  // lists or opens an unpublished material; the owning teacher and admins can,
+  // so it can be finished. Default true keeps every pre-existing row visible.
+  isPublished Boolean     @default(true)
   sortOrder  Int          @default(0)
   uploadedBy String
   createdAt  DateTime     @default(now())
