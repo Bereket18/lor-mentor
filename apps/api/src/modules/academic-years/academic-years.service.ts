@@ -2,6 +2,10 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateAcademicYearDto } from './dto/create-academic-year.dto';
 import { UpdateAcademicYearDto } from './dto/update-academic-year.dto';
+import {
+  normalizeSemesterCount,
+  semesterNamesFor,
+} from './semester-provisioning';
 
 @Injectable()
 export class AcademicYearsService {
@@ -35,8 +39,10 @@ export class AcademicYearsService {
     return year;
   }
 
-  // ADMIN: create a year under a department
-  // We verify the department exists first — prevents orphaned years
+  // ADMIN: create a year under a department.
+  // We verify the department exists first — prevents orphaned years.
+  // A year is created together with the programme's semesters (default 2) so a
+  // new year is immediately usable and cannot be left with zero semesters.
   async create(dto: CreateAcademicYearDto) {
     const department = await this.prisma.department.findUnique({
       where: { id: dto.departmentId },
@@ -46,10 +52,20 @@ export class AcademicYearsService {
       throw new NotFoundException('Department not found');
     }
 
+    const semesterNames = semesterNamesFor(
+      normalizeSemesterCount(department.semesterCount),
+    );
+
     return this.prisma.academicYear.create({
       data: {
         departmentId: dto.departmentId,
         label: dto.label,
+        semesters: {
+          create: semesterNames.map((name) => ({ name })),
+        },
+      },
+      include: {
+        semesters: { where: { isArchived: false }, orderBy: { name: 'asc' } },
       },
     });
   }
