@@ -372,6 +372,18 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       return userId ? req.set('Cookie', cookieFor(userId)) : req;
     };
 
+    const post = (url: string, userId: string, body?: unknown) =>
+      request(app.getHttpServer())
+        .post(url)
+        .set('Cookie', cookieFor(userId))
+        .send(body);
+
+    const patch = (url: string, userId: string, body?: unknown) =>
+      request(app.getHttpServer())
+        .patch(url)
+        .set('Cookie', cookieFor(userId))
+        .send(body);
+
     // ── Requirement 1 + 2: course list and detail ─────────────────
     describe('GET /courses/:id requires authentication', () => {
       it('401 unauthenticated', async () => {
@@ -501,6 +513,46 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       });
     });
 
+    // ── Requirement 2: the public list is a catalogue, nothing internal ──
+    describe('GET /courses?semesterId returns only the public catalogue fields', () => {
+      it('a guest gets exactly id, title, description and coverImage — no teacher, no counts, no internal ids', async () => {
+        const { body } = await get(`/api/v1/courses?semesterId=${semA1}`).expect(
+          200,
+        );
+        const rows = body as Record<string, unknown>[];
+        const target = rows.find((c) => c.id === course1);
+        expect(target).toBeDefined();
+
+        // The exact returned field set, order-insensitive: a regression guard
+        // against a future `include` quietly re-adding teacher or counts.
+        expect(Object.keys(target!).sort()).toEqual(
+          ['coverImage', 'description', 'id', 'title'].sort(),
+        );
+
+        // The specific leaks the review called out.
+        expect(target).not.toHaveProperty('teacher');
+        expect(target).not.toHaveProperty('teacherId');
+        expect(target).not.toHaveProperty('_count');
+        expect(target).not.toHaveProperty('semesterId');
+        expect(target).not.toHaveProperty('isArchived');
+        expect(target).not.toHaveProperty('createdAt');
+        expect(JSON.stringify(target)).not.toMatch(/email/i);
+      });
+
+      it('a signed-in student gets the same catalogue shape', async () => {
+        const { body } = await get(
+          `/api/v1/courses?semesterId=${semA1}`,
+          studentA1,
+        ).expect(200);
+        const rows = body as Record<string, unknown>[];
+        const target = rows.find((c) => c.id === course1);
+        expect(target).toBeDefined();
+        expect(Object.keys(target!).sort()).toEqual(
+          ['coverImage', 'description', 'id', 'title'].sort(),
+        );
+      });
+    });
+
     // ── Requirement 3: material list agrees with the download guard ──
     describe('GET /materials?courseId applies course visibility', () => {
       it('requires authentication', async () => {
@@ -557,6 +609,77 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
         );
         expect(ids).toContain(material1);
         expect(ids).not.toContain(material2);
+      });
+
+      it('the list exposes isPublished so a teacher can see the draft state', async () => {
+        const body = (
+          await get(`/api/v1/materials?courseId=${course1}`, teacher1).expect(
+            200,
+          )
+        ).body as { id: string; isPublished: boolean }[];
+        expect(body.find((m) => m.id === material1)?.isPublished).toBe(true);
+        expect(body.find((m) => m.id === material2)?.isPublished).toBe(false);
+      });
+    });
+
+    // ── Requirement 1: the teacher's publish switch ──
+    describe('material publish state is teacher-controlled and defaults to published', () => {
+      let defaultPublished = '';
+      let explicitDraft = '';
+
+      it('a YouTube upload with no isPublished flag is published', async () => {
+        const { body } = (
+          await post('/api/v1/materials/youtube', teacher1, {
+            courseId: course1,
+            title: 'Default published video',
+            type: 'YOUTUBE',
+            youtubeUrl: 'https://www.youtube.com/watch?v=default01',
+          }).expect(201)
+        ).body as { id: string; isPublished: boolean };
+        defaultPublished = body.id;
+        created.materialIds.push(body.id);
+        expect(body.isPublished).toBe(true);
+      });
+
+      it('a YouTube upload with isPublished false is a draft', async () => {
+        const { body } = (
+          await post('/api/v1/materials/youtube', teacher1, {
+            courseId: course1,
+            title: 'Draft video',
+            type: 'YOUTUBE',
+            youtubeUrl: 'https://www.youtube.com/watch?v=draft02',
+            isPublished: false,
+          }).expect(201)
+        ).body as { id: string; isPublished: boolean };
+        explicitDraft = body.id;
+        created.materialIds.push(body.id);
+        expect(body.isPublished).toBe(false);
+      });
+
+      it('a student sees the published upload but not the draft', async () => {
+        const ids = (
+          await get(`/api/v1/materials?courseId=${course1}`, studentA1).expect(
+            200,
+          )
+        ).body.map((m: { id: string }) => m.id) as string[];
+        expect(ids).toContain(defaultPublished);
+        expect(ids).not.toContain(explicitDraft);
+      });
+
+      it('the teacher toggling a draft to published makes it visible', async () => {
+        const { body } = await patch(
+          `/api/v1/materials/${explicitDraft}`,
+          teacher1,
+          { isPublished: true },
+        ).expect(200);
+        expect((body as { isPublished: boolean }).isPublished).toBe(true);
+
+        const ids = (
+          await get(`/api/v1/materials?courseId=${course1}`, studentA1).expect(
+            200,
+          )
+        ).body.map((m: { id: string }) => m.id) as string[];
+        expect(ids).toContain(explicitDraft);
       });
     });
 
