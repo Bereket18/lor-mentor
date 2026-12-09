@@ -9,12 +9,19 @@ import {
 import api from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useConfirm } from "@/components/ui/confirm-dialog-provider";
+import {
+  MATERIAL_PUBLISHED_BY_DEFAULT,
+  materialPublishFields,
+  materialPublishLabel,
+  nextPublishState,
+} from "@/lib/material-publish";
 
 interface Material {
   id: string;
   title: string;
   type: "PDF" | "IMAGE" | "YOUTUBE";
   youtubeUrl?: string | null;
+  isPublished: boolean;
 }
 
 interface Course {
@@ -53,6 +60,7 @@ export default function TeacherCoursesPage() {
   const [selectedCourse,setSelectedCourse]= useState<Course | null>(null);
   const [matType,       setMatType]       = useState<"PDF"|"IMAGE"|"YOUTUBE">("PDF");
   const [matTitle,      setMatTitle]      = useState("");
+  const [matPublished,  setMatPublished]  = useState(MATERIAL_PUBLISHED_BY_DEFAULT);
   const [youtubeUrl,    setYoutubeUrl]    = useState("");
   const [uploading,     setUploading]     = useState(false);
   const [fileKey,       setFileKey]       = useState(0);
@@ -84,9 +92,10 @@ export default function TeacherCoursesPage() {
     setError("");
     setUploading(true);
     try {
+      const publish = materialPublishFields(matPublished);
       if (matType === "YOUTUBE") {
         if (!youtubeUrl.trim()) { setError("Please enter a YouTube URL."); setUploading(false); return; }
-        await api.post("/materials/youtube", { courseId: selectedCourse.id, title: matTitle, type: "YOUTUBE", youtubeUrl });
+        await api.post("/materials/youtube", { courseId: selectedCourse.id, title: matTitle, type: "YOUTUBE", youtubeUrl, ...publish });
       } else {
         const file = fileRef.current?.files?.[0];
         if (!file) { setError("Please choose a file."); setUploading(false); return; }
@@ -95,9 +104,10 @@ export default function TeacherCoursesPage() {
         fd.append("courseId", selectedCourse.id);
         fd.append("title", matTitle);
         fd.append("type", matType);
+        fd.append("isPublished", String(publish.isPublished));
         await api.post("/materials/upload", fd, { headers: { "Content-Type": "multipart/form-data" } });
       }
-      setMatTitle(""); setYoutubeUrl(""); setFileKey((k) => k + 1);
+      setMatTitle(""); setYoutubeUrl(""); setMatPublished(MATERIAL_PUBLISHED_BY_DEFAULT); setFileKey((k) => k + 1);
       // Refresh materials for the selected course
       const m = await api.get(`/materials?courseId=${selectedCourse.id}`);
       const updated = courses.map((c) => c.id === selectedCourse.id ? { ...c, materials: m.data ?? [] } : c);
@@ -123,6 +133,24 @@ export default function TeacherCoursesPage() {
     const updated = courses.map((c) => c.id === selectedCourse.id ? { ...c, materials: m.data ?? [] } : c);
     setCourses(updated);
     setSelectedCourse((prev) => prev ? { ...prev, materials: m.data ?? [] } : null);
+  }
+
+  // The smallest possible edit control: flip a material between Draft and
+  // Published without re-uploading it. The rule lives in lib/material-publish.
+  async function handleTogglePublished(material: Material) {
+    if (!selectedCourse) return;
+    try {
+      await api.patch(`/materials/${material.id}`, {
+        isPublished: nextPublishState(material.isPublished),
+      });
+      const m = await api.get(`/materials?courseId=${selectedCourse.id}`);
+      const updated = courses.map((c) => c.id === selectedCourse.id ? { ...c, materials: m.data ?? [] } : c);
+      setCourses(updated);
+      setSelectedCourse((prev) => prev ? { ...prev, materials: m.data ?? [] } : null);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } catch (e: any) {
+      setError(e?.response?.data?.message ?? "Could not update the material.");
+    }
   }
 
   return (
@@ -244,6 +272,22 @@ export default function TeacherCoursesPage() {
                       />
                     )}
 
+                    {/* Publish switch — a new material is published unless the
+                        teacher unchecks this (matches the API/DB default). */}
+                    <label
+                      className="flex items-center gap-2 text-xs text-secondary select-none cursor-pointer"
+                      data-testid="material-publish-toggle"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={matPublished}
+                        onChange={(e) => setMatPublished(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded"
+                        style={{ accentColor: "#14B8A6" }}
+                      />
+                      Publish to students (uncheck to keep it as a draft)
+                    </label>
+
                     {error && <p className="text-xs" style={{ color: "#EF4444" }}>{error}</p>}
 
                     <button
@@ -297,6 +341,18 @@ export default function TeacherCoursesPage() {
                               >
                                 {m.type}
                               </span>
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePublished(m)}
+                                data-testid={`material-publish-${m.id}`}
+                                title={m.isPublished ? "Published — click to unpublish" : "Draft — click to publish"}
+                                className="text-[10px] font-semibold px-1.5 py-0.5 rounded transition-colors"
+                                style={m.isPublished
+                                  ? { background: "rgba(16,185,129,0.12)", color: "#10B981" }
+                                  : { background: "rgba(148,163,184,0.18)", color: "var(--text-secondary)" }}
+                              >
+                                {materialPublishLabel(m.isPublished)}
+                              </button>
                               <button
                                 onClick={() => handleDelete(m.id)}
                                 className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded-lg"
