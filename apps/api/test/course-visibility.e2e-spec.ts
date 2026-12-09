@@ -324,6 +324,12 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
 
     afterAll(async () => {
       if (!prisma) return;
+      // The support e2e notifies every ADMIN/SUPER_ADMIN, and it runs in the
+      // same disposable database under --maxWorkers=2, so it can notify the
+      // admin this suite created. Clear those notifications before the users.
+      await prisma.notification.deleteMany({
+        where: { userId: { in: created.userIds } },
+      });
       await prisma.progressRecord.deleteMany({
         where: {
           OR: [
