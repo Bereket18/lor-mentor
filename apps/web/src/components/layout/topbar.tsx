@@ -49,7 +49,7 @@ interface TopbarProps {
 
 export function Topbar({ onMenuToggle, drawerOpen = false }: TopbarProps) {
   const pathname = usePathname();
-  const { user, logout, isAdmin } = useAuth();
+  const { user, logout, isAdmin, isRegistrar } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -168,9 +168,10 @@ export function Topbar({ onMenuToggle, drawerOpen = false }: TopbarProps) {
 
         {/* Help and support. Students get a small menu (help centre, tickets,
             new ticket). Administrators answer tickets, so the same icon is a
-            direct link to the admin inbox — one entry point, matching the
+            direct link to the admin inbox - one entry point, matching the
             single "Support inbox" item in the admin sidebar, rather than a
-            second, competing support destination. */}
+            second, competing support destination. The registrar has no support
+            surface, so the icon is hidden entirely. */}
         {isAdmin ? (
           <Link
             href="/admin/support"
@@ -184,7 +185,7 @@ export function Topbar({ onMenuToggle, drawerOpen = false }: TopbarProps) {
           >
             <CircleHelp className="h-5 w-5" aria-hidden="true" />
           </Link>
-        ) : (
+        ) : isRegistrar ? null : (
           <div ref={helpRef} className="relative">
             <button
               type="button"

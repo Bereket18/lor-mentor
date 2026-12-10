@@ -49,6 +49,13 @@ const teacherNav = [
   { href: "/teacher/analytics", icon: BarChart3,       label: "Analytics" },
 ];
 
+// The registrar runs the academic surface. Its screens arrive with the next
+// release; until then the portal shows the overview only, never a link whose
+// API would refuse the registrar.
+const registrarNav = [
+  { href: "/admin", icon: LayoutDashboard, label: "Overview" },
+];
+
 interface SidebarProps {
   collapsed: boolean;
   onToggle: () => void;
@@ -56,17 +63,19 @@ interface SidebarProps {
 
 export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const pathname  = usePathname();
-  const { user, logout, isAdmin, isTeacher } = useAuth();
+  const { user, logout, isAdmin, isAdminArea, isRegistrar, isTeacher } = useAuth();
   // Audit logs are super-admin only (the API rejects plain admins), so the
   // link is hidden for them rather than leading to a wall.
-  const navItems  = isAdmin
-    ? adminNav.filter(
-        (item) =>
-          item.href !== "/admin/audit" || user?.role === "SUPER_ADMIN",
-      )
-    : isTeacher
-      ? teacherNav
-      : studentNav;
+  const navItems  = isRegistrar
+    ? registrarNav
+    : isAdmin
+      ? adminNav.filter(
+          (item) =>
+            item.href !== "/admin/audit" || user?.role === "SUPER_ADMIN",
+        )
+      : isTeacher
+        ? teacherNav
+        : studentNav;
 
   return (
     <motion.aside
@@ -237,10 +246,10 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
       />
 
       {/* -- Help and support (own bottom group) ----------------
-          Hidden for administrators: they answer the tickets from "Support
-          inbox" in the main nav, and the student help centre redirects them
-          away, so the link would be dead weight and a second support entry. */}
-      {!isAdmin && (
+          Hidden for staff in the admin shell: administrators answer the
+          tickets from "Support inbox", the registrar has no student support
+          surface, and the student help centre redirects them away. */}
+      {!isAdminArea && (
         <>
           <div
             className="relative z-10 mx-3"

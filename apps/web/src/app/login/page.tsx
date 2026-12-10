@@ -278,7 +278,11 @@ export default function LoginPage() {
     try {
       const res = await login(data.email, data.password);
       const user = res.user;
-      if (user.role === "ADMIN" || user.role === "SUPER_ADMIN")
+      if (
+        user.role === "ADMIN" ||
+        user.role === "SUPER_ADMIN" ||
+        user.role === "REGISTRAR"
+      )
         router.push("/admin");
       else if (user.role === "TEACHER") router.push("/teacher");
       else router.push("/dashboard");
