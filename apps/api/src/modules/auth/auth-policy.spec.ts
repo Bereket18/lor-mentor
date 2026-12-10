@@ -140,20 +140,26 @@ describe('input shape', () => {
     expect(isWellFormedAuthCode('12a456')).toBe(false);
   });
 
-  it('recognises only the two administrator roles', () => {
+  it('recognises the admin-class roles for password-only sign-in', () => {
     expect(isAdminRole('ADMIN')).toBe(true);
     expect(isAdminRole('SUPER_ADMIN')).toBe(true);
+    // The registrar is admin-class for sign-in only: email-link and Google are
+    // refused, while every admin route keeps its explicit role list.
+    expect(isAdminRole('REGISTRAR')).toBe(true);
     expect(isAdminRole('TEACHER')).toBe(false);
     expect(isAdminRole('STUDENT')).toBe(false);
     expect(isAdminRole(null)).toBe(false);
   });
 
-  it('treats administrators and anatomy reviewers as password-only', () => {
+  it('treats administrators, the registrar and anatomy reviewers as password-only', () => {
     expect(
       isPasswordOnlyAccount({ role: 'ADMIN', isAnatomyReviewer: false }),
     ).toBe(true);
     expect(
       isPasswordOnlyAccount({ role: 'SUPER_ADMIN', isAnatomyReviewer: false }),
+    ).toBe(true);
+    expect(
+      isPasswordOnlyAccount({ role: 'REGISTRAR', isAnatomyReviewer: false }),
     ).toBe(true);
     expect(
       isPasswordOnlyAccount({ role: 'TEACHER', isAnatomyReviewer: true }),

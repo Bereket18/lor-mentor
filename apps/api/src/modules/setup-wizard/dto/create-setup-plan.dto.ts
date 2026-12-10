@@ -1,20 +1,7 @@
-import { IsInt, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { CreatePlanDto } from '../../plans/dto/create-plan.dto';
 
-export class CreateSetupPlanDto {
-  @IsString()
-  @MaxLength(160)
-  name!: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(2000)
-  description?: string;
-
-  @IsNumber()
-  @Min(0)
-  priceETB!: number;
-
-  @IsInt()
-  @Min(1)
-  durationMonths!: number;
-}
+/**
+ * Plan creation in the setup wizard reuses the existing plans-screen DTO
+ * verbatim, so the two entry points cannot drift on price format or bounds.
+ */
+export class CreateSetupPlanDto extends CreatePlanDto {}

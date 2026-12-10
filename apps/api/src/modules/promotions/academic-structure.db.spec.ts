@@ -1,7 +1,13 @@
-import { ConflictException, HttpException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+} from '@nestjs/common';
 import { EnrollmentStatus, PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 import { Pool } from 'pg';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { EnrollmentLedgerService } from '../enrollments/enrollment-ledger.service';
@@ -44,6 +50,8 @@ describeWithDb('academic structure (real Postgres)', () => {
 
   const departmentIds: string[] = [];
   const userIds: string[] = [];
+  const courseIds: string[] = [];
+  const planIds: string[] = [];
 
   const makeDepartment = async (semesterCount = 2) => {
     const department = await wizard.createDepartment({
@@ -105,9 +113,6 @@ describeWithDb('academic structure (real Postgres)', () => {
     await prisma.studentCourseEnrollment.deleteMany({
       where: { enrollment: { studentId: { in: userIds } } },
     });
-    await prisma.promotionRun.deleteMany({
-      where: { batch: { departmentId: { in: departmentIds } } },
-    });
     await prisma.enrollment.deleteMany({
       where: {
         OR: [
@@ -116,12 +121,16 @@ describeWithDb('academic structure (real Postgres)', () => {
         ],
       },
     });
+    await prisma.promotionRun.deleteMany({
+      where: { batch: { departmentId: { in: departmentIds } } },
+    });
     await prisma.courseOfferingTeacher.deleteMany({
       where: { offering: { batch: { departmentId: { in: departmentIds } } } },
     });
     await prisma.courseOffering.deleteMany({
       where: { batch: { departmentId: { in: departmentIds } } },
     });
+    await prisma.course.deleteMany({ where: { id: { in: courseIds } } });
     await prisma.batch.deleteMany({
       where: { departmentId: { in: departmentIds } },
     });
@@ -136,6 +145,7 @@ describeWithDb('academic structure (real Postgres)', () => {
     });
     await prisma.payment.deleteMany({ where: { userId: { in: userIds } } });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+    await prisma.subscriptionPlan.deleteMany({ where: { id: { in: planIds } } });
     await prisma.department.deleteMany({
       where: { id: { in: departmentIds } },
     });
@@ -393,9 +403,15 @@ describeWithDb('academic structure (real Postgres)', () => {
         status: EnrollmentStatus.ACTIVE,
       });
       const { run } = await promotions.advance(batch.id, admin.id, firstTerm.id);
+      // Backdate both the commit and its deadline: the CHECK keeps the two in
+      // order, and the window is still closed.
+      const longAgo = new Date(Date.now() - 120_000);
       await prisma.promotionRun.update({
         where: { id: run.id },
-        data: { undoExpiresAt: new Date(Date.now() - 60_000) },
+        data: {
+          committedAt: longAgo,
+          undoExpiresAt: new Date(Date.now() - 60_000),
+        },
       });
       await expect(promotions.undo(run.id, admin.id)).rejects.toBeInstanceOf(
         ConflictException,
@@ -435,6 +451,278 @@ describeWithDb('academic structure (real Postgres)', () => {
       const yearThree = await wizard.createYear({ departmentId: three.id, label: 'Year 1' });
       expect(yearTwo?.semesters).toHaveLength(2);
       expect(yearThree?.semesters).toHaveLength(3);
+    });
+
+    it('is idempotent: a double submit gets a 409, not a twin row', async () => {
+      const department = await makeDepartment();
+      await expect(
+        wizard.createDepartment({ name: department.name }),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      const year = await wizard.createYear({
+        departmentId: department.id,
+        label: 'Year 1',
+      });
+      await expect(
+        wizard.createYear({ departmentId: department.id, label: 'Year 1' }),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      const semesterId = year!.semesters[0].id;
+      const course = await wizard.createCourse({
+        semesterId,
+        title: 'Human Anatomy',
+      });
+      courseIds.push(course.id);
+      await expect(
+        wizard.createCourse({ semesterId, title: 'Human Anatomy' }),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      const planName = `Setup plan ${runId} ${crypto.randomUUID()}`;
+      const plan = await wizard.createPlan({
+        name: planName,
+        priceETB: 250,
+        durationMonths: 1,
+      });
+      planIds.push(plan.id);
+      await expect(
+        wizard.createPlan({ name: planName, priceETB: 900, durationMonths: 6 }),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+  });
+
+  describe('per-student course carry-over', () => {
+    /** A course anchored to the fixture's first term. */
+    const makeCourse = async (firstTerm: { semesterId: string }) => {
+      const course = await prisma.course.create({
+        data: {
+          semesterId: firstTerm.semesterId,
+          title: `Carry ${crypto.randomUUID()}`,
+        },
+      });
+      courseIds.push(course.id);
+      return course;
+    };
+
+    const addCourse = async (
+      enrollmentId: string,
+      courseId: string,
+      addedBy: string,
+    ) => {
+      await prisma.studentCourseEnrollment.create({
+        data: {
+          enrollmentId,
+          courseId,
+          kind: 'CARRY_OVER',
+          reason: 'failed earlier',
+          addedBy,
+        },
+      });
+    };
+
+    it('copies open course rows onto the advanced row and leaves a held-back student alone', async () => {
+      const { batch, firstTerm, secondTerm, admin } = await makeBatchFixture();
+      const mover = await makeStudent('carry-mover');
+      const held = await makeStudent('carry-held');
+      for (const student of [mover, held]) {
+        await ledger.place({
+          studentId: student.id,
+          batchId: batch.id,
+          termId: firstTerm.id,
+          status: EnrollmentStatus.ACTIVE,
+        });
+      }
+      // The second student is held back by an INACTIVE status.
+      await ledger.changeStatus(held.id, {
+        status: EnrollmentStatus.INACTIVE,
+        actorId: admin.id,
+      });
+
+      const course = await makeCourse(firstTerm);
+      const moverBefore = await ledger.current(mover.id);
+      const heldBefore = await ledger.current(held.id);
+      await addCourse(moverBefore!.id, course.id, admin.id);
+      await addCourse(heldBefore!.id, course.id, admin.id);
+
+      await promotions.advance(batch.id, admin.id, firstTerm.id);
+
+      // The mover's open row was carried to the new term row.
+      const moverAfter = await ledger.current(mover.id);
+      expect(moverAfter?.termId).toBe(secondTerm.id);
+      const moverRows = await prisma.studentCourseEnrollment.findMany({
+        where: { enrollmentId: moverAfter!.id },
+      });
+      expect(moverRows).toHaveLength(1);
+      expect(moverRows[0]).toMatchObject({
+        courseId: course.id,
+        kind: 'CARRY_OVER',
+        status: 'ENROLLED',
+      });
+      // The closed row keeps its history.
+      expect(
+        await prisma.studentCourseEnrollment.count({
+          where: { enrollmentId: moverBefore!.id },
+        }),
+      ).toBe(1);
+
+      // The held-back student's row (and its course) did not move.
+      const heldAfter = await ledger.current(held.id);
+      expect(heldAfter?.id).toBe(heldBefore!.id);
+      expect(
+        await prisma.studentCourseEnrollment.count({
+          where: { enrollmentId: heldAfter!.id },
+        }),
+      ).toBe(1);
+    });
+
+    it('carries the rows back when the advance is undone', async () => {
+      const { batch, firstTerm, admin } = await makeBatchFixture();
+      const student = await makeStudent('carry-undo');
+      await ledger.place({
+        studentId: student.id,
+        batchId: batch.id,
+        termId: firstTerm.id,
+        status: EnrollmentStatus.ACTIVE,
+      });
+      const row = await ledger.current(student.id);
+      const course = await makeCourse(firstTerm);
+      await addCourse(row!.id, course.id, admin.id);
+
+      const { run } = await promotions.advance(batch.id, admin.id, firstTerm.id);
+      await promotions.undo(run.id, admin.id);
+
+      const restored = await ledger.current(student.id);
+      expect(restored?.termId).toBe(firstTerm.id);
+      expect(
+        await prisma.studentCourseEnrollment.count({
+          where: { enrollmentId: restored!.id, courseId: course.id },
+        }),
+      ).toBe(1);
+    });
+  });
+
+  describe('the read-only consistency check', () => {
+    const script = fs.readFileSync(
+      path.join(process.cwd(), 'scripts', 'academic-consistency-check.sql'),
+      'utf8',
+    );
+
+    interface Violation {
+      check_name: string;
+      subject_id: string;
+      detail: string;
+    }
+
+    const runCheck = () =>
+      client.$queryRawUnsafe<Violation[]>(script);
+
+    it('reports no violations for the fixture rows it seeds', async () => {
+      const { batch, firstTerm, admin } = await makeBatchFixture();
+      const student = await makeStudent('consistent');
+      await ledger.place({
+        studentId: student.id,
+        batchId: batch.id,
+        termId: firstTerm.id,
+        status: EnrollmentStatus.ACTIVE,
+      });
+      const course = await prisma.course.create({
+        data: {
+          semesterId: firstTerm.semesterId,
+          title: `Consistent ${crypto.randomUUID()}`,
+        },
+      });
+      courseIds.push(course.id);
+      const row = await ledger.current(student.id);
+      await prisma.studentCourseEnrollment.create({
+        data: {
+          enrollmentId: row!.id,
+          courseId: course.id,
+          kind: 'ELECTIVE',
+          addedBy: admin.id,
+        },
+      });
+
+      const rows = await runCheck();
+      const ours = new Set([student.id, row!.id]);
+      expect(rows.filter((violation) => ours.has(violation.subject_id))).toEqual(
+        [],
+      );
+    });
+
+    it('flags a derived copy that no longer agrees with the enrollment', async () => {
+      const { batch, firstTerm } = await makeBatchFixture();
+      const student = await makeStudent('inconsistent');
+      await ledger.place({
+        studentId: student.id,
+        batchId: batch.id,
+        termId: firstTerm.id,
+        status: EnrollmentStatus.ACTIVE,
+      });
+      const row = await ledger.current(student.id);
+
+      await prisma.user.update({
+        where: { id: student.id },
+        data: { departmentId: null },
+      });
+
+      const rows = await runCheck();
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            check_name: 'student_department_mismatch',
+            subject_id: row!.id,
+          }),
+        ]),
+      );
+    });
+  });
+
+  describe('bulk caps and the read-only preview', () => {
+    it('refuses more than 500 overrides before any write', async () => {
+      const { batch } = await makeBatchFixture();
+      const overrides: Record<string, 'move'> = {};
+      for (let index = 0; index < 501; index += 1) {
+        overrides[`student-${index}`] = 'move';
+      }
+      await expect(
+        promotions.preview(batch.id, overrides),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('the preview writes no rows', async () => {
+      const { batch, firstTerm } = await makeBatchFixture();
+      const student = await makeStudent('preview-only');
+      await ledger.place({
+        studentId: student.id,
+        batchId: batch.id,
+        termId: firstTerm.id,
+        status: EnrollmentStatus.ACTIVE,
+      });
+
+      const before = {
+        enrollments: await prisma.enrollment.count({
+          where: { studentId: student.id },
+        }),
+        runs: await prisma.promotionRun.count({ where: { batchId: batch.id } }),
+        batch: await prisma.batch.findUnique({
+          where: { id: batch.id },
+          select: { currentTermId: true },
+        }),
+      };
+
+      const preview = await promotions.preview(batch.id);
+      expect(preview.counts.willMove).toBe(1);
+
+      const after = {
+        enrollments: await prisma.enrollment.count({
+          where: { studentId: student.id },
+        }),
+        runs: await prisma.promotionRun.count({ where: { batchId: batch.id } }),
+        batch: await prisma.batch.findUnique({
+          where: { id: batch.id },
+          select: { currentTermId: true },
+        }),
+      };
+      expect(after).toEqual(before);
     });
   });
 });

@@ -255,21 +255,27 @@ export function returnPathForRole(value: unknown, role: string): string {
 }
 
 /**
- * Administrator sessions are password-only. This is the single predicate both
- * the issuing and the consuming path call, so there is one rule to audit.
+ * The admin-class sign-in rule: administrators and the registrar are
+ * password-only. This is the single predicate both the issuing and the
+ * consuming path call, so there is one rule to audit.
  */
 export function isAdminRole(role: string | null | undefined): boolean {
-  return role === 'ADMIN' || role === 'SUPER_ADMIN';
+  // Admin-class: the two administrators and the registrar. The registrar may
+  // run the academic surface (batches, placements, promotions) but has no
+  // payments, content, user-role or settings powers; those routes keep their
+  // explicit ADMIN/SUPER_ADMIN role lists. This predicate only decides the
+  // SIGN-IN rule, so adding REGISTRAR here makes it password-only and stops
+  // email-link/Google entry without widening any admin route.
+  return role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'REGISTRAR';
 }
 
 /**
  * Accounts that may only hold a password session.
  *
- * Administrators and anatomy reviewers have elevated rights over shared review
- * material, so neither may enter through an email link or Google. This is the
- * single predicate used when a challenge is issued, when a session is minted or
- * refreshed, and on every authenticated request, so the rule cannot drift
- * between those paths.
+ * Administrators, the registrar and anatomy reviewers have elevated rights, so
+ * none may enter through an email link or Google. This is the single predicate
+ * used when a challenge is issued, when a session is minted or refreshed, and
+ * on every authenticated request, so the rule cannot drift between those paths.
  */
 export function isPasswordOnlyAccount(user: {
   role: string | null | undefined;

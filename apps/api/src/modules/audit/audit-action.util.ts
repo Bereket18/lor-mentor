@@ -46,6 +46,34 @@ const CONTROLLERS: Record<string, EntityDefinition> = {
     noun: 'support ticket',
     category: 'Support',
   },
+  // Academic structure (design sections 3-14). Capability-gated routes are
+  // audited like role-gated ones, so these names drive the audit label.
+  Batches: { entityType: 'Batch', noun: 'batch', category: 'Academic' },
+  CurriculumTerms: {
+    entityType: 'CurriculumTerm',
+    noun: 'curriculum term',
+    category: 'Academic',
+  },
+  Enrollments: {
+    entityType: 'Enrollment',
+    noun: 'enrollment',
+    category: 'Academic',
+  },
+  Offerings: {
+    entityType: 'CourseOffering',
+    noun: 'course offering',
+    category: 'Academic',
+  },
+  Promotions: {
+    entityType: 'PromotionRun',
+    noun: 'promotion run',
+    category: 'Academic',
+  },
+  SetupWizard: {
+    entityType: 'SetupStep',
+    noun: 'setup step',
+    category: 'Academic',
+  },
 };
 
 const VERBS: Record<string, string> = {
@@ -73,6 +101,19 @@ const VERBS: Record<string, string> = {
   clearBankAccount: 'Cleared',
   removeBank: 'Removed',
   getReceipt: 'Viewed',
+  // Academic structure.
+  open: 'Opened',
+  close: 'Closed',
+  place: 'Placed',
+  move: 'Moved',
+  addTeacher: 'Assigned teacher to',
+  removeTeacher: 'Removed teacher from',
+  advance: 'Advanced',
+  undo: 'Undid',
+  createDepartment: 'Created',
+  createYear: 'Created',
+  createCourse: 'Created',
+  createPlan: 'Created',
 };
 
 /**
@@ -117,6 +158,26 @@ const LABEL_OVERRIDES: Record<string, string> = {
   'Forum.removePost': 'Deleted forum post',
   'Forum.removeReply': 'Deleted forum reply',
   'AdminSupport.getStudentPhone': 'Revealed student phone number',
+  // Academic structure (design sections 3-14).
+  'Batches.create': 'Created batch',
+  'Batches.update': 'Updated batch',
+  'Batches.open': 'Opened batch',
+  'Batches.close': 'Closed batch',
+  'CurriculumTerms.create': 'Created curriculum term',
+  'CurriculumTerms.update': 'Updated curriculum term',
+  'Enrollments.place': 'Placed student in a batch',
+  'Enrollments.move': 'Moved student to another batch',
+  'Enrollments.changeStatus': 'Changed enrollment status',
+  'Offerings.create': 'Created course offering',
+  'Offerings.update': 'Updated course offering',
+  'Offerings.addTeacher': 'Assigned teacher to offering',
+  'Offerings.removeTeacher': 'Removed teacher from offering',
+  'Promotions.advance': 'Advanced a batch to its next term',
+  'Promotions.undo': 'Undid a promotion',
+  'SetupWizard.createDepartment': 'Created department',
+  'SetupWizard.createYear': 'Created academic year',
+  'SetupWizard.createCourse': 'Created course',
+  'SetupWizard.createPlan': 'Created plan',
 };
 
 const LEGACY_LABELS: Record<string, string> = {
@@ -144,7 +205,10 @@ const LEGACY_LABELS: Record<string, string> = {
 };
 
 export function isAdminRole(role: string | null | undefined): boolean {
-  return role === 'ADMIN' || role === 'SUPER_ADMIN';
+  // Admin-class for the audit trail: administrators plus the registrar. The
+  // registrar's academic mutations must be recorded even though the audit log
+  // itself stays SUPER_ADMIN-only.
+  return role === 'ADMIN' || role === 'SUPER_ADMIN' || role === 'REGISTRAR';
 }
 
 export function humanizeIdentifier(value: string): string {

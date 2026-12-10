@@ -12,6 +12,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CapabilityGuard } from '../../common/guards/capability.guard';
 import { AcademicBatchesEnabledGuard } from '../../common/guards/academic-batches-enabled.guard';
 import { RequiresCapability } from '../../common/decorators/require-capability.decorator';
+import { SkipAudit } from '../../common/decorators/audit.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { RequestUser } from '../../common/types/request-user';
 import { PromotionsService } from './promotions.service';
@@ -39,7 +40,10 @@ export class PromotionsController {
     return this.service.findOne(id);
   }
 
+  // Read-only preview: it writes no rows, so it is not an audited mutation.
+  // Proved read-only by the academic-structure DB spec.
   @Post('preview')
+  @SkipAudit()
   @Throttle({ default: { limit: 30, ttl: MINUTE } })
   preview(@Body() dto: PreviewPromotionDto) {
     return this.service.preview(dto.batchId, dto.overrides ?? {});

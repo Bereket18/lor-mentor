@@ -124,8 +124,8 @@ export class BatchesService {
    * Batches a registrant may land in: open, whose CURRENT term matches the
    * chosen year (level) and semester number (design section 4).
    */
-  available(departmentId: string, level: number, semesterNumber: number) {
-    return this.prisma.batch.findMany({
+  async available(departmentId: string, level: number, semesterNumber: number) {
+    const rows = await this.prisma.batch.findMany({
       where: {
         departmentId,
         isOpen: true,
@@ -133,14 +133,19 @@ export class BatchesService {
       },
       orderBy: { code: 'asc' },
       select: {
-        id: true,
+        // Public catalogue only: no internal ids, counts or flags.
         code: true,
-        collegeCode: true,
         displayName: true,
-        intakeYear: true,
-        currentTerm: { select: { id: true, label: true, level: true, semesterNumber: true } },
+        department: { select: { name: true } },
+        currentTerm: { select: { label: true } },
       },
     });
+    return rows.map((row) => ({
+      code: row.code,
+      displayName: row.displayName,
+      department: row.department.name,
+      termLabel: row.currentTerm?.label ?? null,
+    }));
   }
 
   private async setLifecycle(

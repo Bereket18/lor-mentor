@@ -230,6 +230,11 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       // The throttler keeps one expiry timer per (route, user) bucket. In the
       // real app the storage's shutdown hook clears them; this suite builds a
       // partial module graph, so do it explicitly or Jest waits out every TTL.
+      // Destroy keep-alive sockets too, so the worker exits promptly.
+      const server = app.getHttpServer() as unknown as {
+        closeAllConnections?: () => void;
+      };
+      server.closeAllConnections?.();
       await app.close();
       try {
         app.get(ThrottlerStorageService).onApplicationShutdown?.();

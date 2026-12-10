@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseIntPipe,
   Patch,
@@ -34,10 +35,14 @@ const MINUTE = 60_000;
 export class BatchesController {
   constructor(private readonly service: BatchesService) {}
 
-  // GET /batches/available?departmentId=&level=&semesterNumber= — PUBLIC.
+  // GET /batches/available?departmentId=&level=&semesterNumber= - PUBLIC.
   // Only open batches whose current term matches the chosen year and semester.
+  // 600/min per IP (registration day on a campus NAT) and cacheable for 60s.
+  // The response is a display catalogue: code + display name + department +
+  // term label, never an internal id or a count.
   @Get('available')
-  @Throttle({ default: { limit: 60, ttl: MINUTE } })
+  @Header('Cache-Control', 'public, max-age=60')
+  @Throttle({ default: { limit: 600, ttl: MINUTE } })
   available(
     @Query('departmentId') departmentId: string,
     @Query('level', ParseIntPipe) level: number,

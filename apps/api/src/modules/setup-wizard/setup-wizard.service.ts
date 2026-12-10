@@ -43,18 +43,38 @@ export class SetupWizardService {
     return { departments, years, terms, courses, plans, batches };
   }
 
-  createDepartment(dto: CreateSetupDepartmentDto) {
-    return this.prisma.department.create({
-      data: {
-        name: dto.name.trim(),
-        description: dto.description,
-        semesterCount: normalizeSemesterCount(dto.semesterCount),
-        batchNoun: dto.batchNoun?.trim() || 'batch',
-        studentMayChooseBatch: dto.studentMayChooseBatch ?? false,
-        allowEarlierTerms: dto.allowEarlierTerms ?? true,
-        graduatedAccessDays: dto.graduatedAccessDays ?? 30,
-      },
+  async createDepartment(dto: CreateSetupDepartmentDto) {
+    const name = dto.name.trim();
+    const existing = await this.prisma.department.findUnique({
+      where: { name },
+      select: { id: true },
     });
+    if (existing) {
+      throw new ConflictException('A department with this name already exists');
+    }
+    try {
+      return await this.prisma.department.create({
+        data: {
+          name,
+          description: dto.description,
+          semesterCount: normalizeSemesterCount(dto.semesterCount),
+          batchNoun: dto.batchNoun?.trim() || 'batch',
+          studentMayChooseBatch: dto.studentMayChooseBatch ?? false,
+          allowEarlierTerms: dto.allowEarlierTerms ?? true,
+          graduatedAccessDays: dto.graduatedAccessDays ?? 30,
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          'A department with this name already exists',
+        );
+      }
+      throw error;
+    }
   }
 
   /**
@@ -67,6 +87,24 @@ export class SetupWizardService {
       select: { id: true, semesterCount: true },
     });
     if (!department) throw new NotFoundException('Department not found');
+
+    // Idempotent: a double-clicked "create year" must 409, not create a second
+    // year. Check both the display label and, when supplied, the level number.
+    const duplicateYear = await this.prisma.academicYear.findFirst({
+      where: {
+        departmentId: dto.departmentId,
+        OR: [
+          { label: dto.label.trim() },
+          ...(dto.levelNumber ? [{ levelNumber: dto.levelNumber }] : []),
+        ],
+      },
+      select: { id: true },
+    });
+    if (duplicateYear) {
+      throw new ConflictException(
+        'A year with this label or level already exists in the department',
+      );
+    }
 
     const semesterCount = normalizeSemesterCount(department.semesterCount);
     const names = semesterNamesFor(semesterCount);
@@ -139,6 +177,16 @@ export class SetupWizardService {
     });
     if (!semester) throw new NotFoundException('Semester not found');
 
+    const duplicateCourse = await this.prisma.course.findFirst({
+      where: { semesterId: dto.semesterId, title: dto.title.trim() },
+      select: { id: true },
+    });
+    if (duplicateCourse) {
+      throw new ConflictException(
+        'A course with this title already exists in the semester',
+      );
+    }
+
     if (dto.teacherId) {
       const teacher = await this.prisma.user.findUnique({
         where: { id: dto.teacherId },
@@ -159,10 +207,19 @@ export class SetupWizardService {
     });
   }
 
-  createPlan(dto: CreateSetupPlanDto) {
+  async createPlan(dto: CreateSetupPlanDto) {
+    // Idempotent: a double-clicked plan must 409, not create a twin.
+    const name = dto.name.trim();
+    const duplicate = await this.prisma.subscriptionPlan.findFirst({
+      where: { name },
+      select: { id: true },
+    });
+    if (duplicate) {
+      throw new ConflictException('A plan with this name already exists');
+    }
     return this.prisma.subscriptionPlan.create({
       data: {
-        name: dto.name.trim(),
+        name,
         description: dto.description,
         priceETB: new Prisma.Decimal(dto.priceETB),
         durationMonths: dto.durationMonths,

@@ -17,6 +17,9 @@ import { OfferingsService } from '../offerings/offerings.service';
 /** How long a committed run may be undone (design section 6). */
 export const UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+/** One request may touch at most this many students (bulk cap). */
+export const MAX_BULK_ITEMS = 500;
+
 /** Per-student override keyed by student id. */
 export type PromotionOverride = 'move' | 'hold';
 
@@ -75,6 +78,7 @@ export class PromotionsService {
 
   /** The preview (design section 6, step 3): counts, members, next offerings. */
   async preview(batchId: string, overrides: Record<string, PromotionOverride> = {}) {
+    this.assertOverrides(overrides);
     const batch = await this.loadBatch(batchId);
     if (!batch.currentTerm) {
       throw new BadRequestException('This batch has no current term to advance from');
@@ -135,6 +139,7 @@ export class PromotionsService {
     expectedFromTermId: string,
     overrides: Record<string, PromotionOverride> = {},
   ) {
+    this.assertOverrides(overrides);
     const batch = await this.loadBatch(batchId);
     const fromTerm = await this.prisma.curriculumTerm.findUnique({
       where: { id: expectedFromTermId },
@@ -228,7 +233,9 @@ export class PromotionsService {
         },
       });
 
-      // Close/open each mover's row inside the same transaction.
+      // Close/open each mover's row inside the same transaction. The ledger's
+      // open() carries the student's open course rows onto the new row (same
+      // transaction), so a carry-over/elective survives the advance.
       for (const member of classified) {
         if (member.outcome !== 'MOVED' || !member.after) continue;
         await this.ledger.open(
@@ -301,6 +308,7 @@ export class PromotionsService {
           continue;
         }
         // Close the run-opened row and open a restore row at the prior position.
+        // open() carries the student's open course rows back with them.
         await this.ledger.open(
           {
             studentId: mover.studentId,
@@ -354,6 +362,21 @@ export class PromotionsService {
         pointerReverted,
       };
     });
+  }
+
+  /** Reject oversized or malformed per-student override maps before any write. */
+  private assertOverrides(overrides: Record<string, PromotionOverride>) {
+    const entries = Object.entries(overrides ?? {});
+    if (entries.length > MAX_BULK_ITEMS) {
+      throw new BadRequestException(
+        `At most ${MAX_BULK_ITEMS} students may be overridden in one request`,
+      );
+    }
+    for (const [, value] of entries) {
+      if (value !== 'move' && value !== 'hold') {
+        throw new BadRequestException('An override must be "move" or "hold"');
+      }
+    }
   }
 
   private async lockTerm(termId: string, tx: LedgerTx) {

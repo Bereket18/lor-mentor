@@ -18,8 +18,8 @@ export class CreateUserDto {
   @IsEmail()
   email!: string;
 
-  @IsIn(['STUDENT', 'TEACHER', 'ADMIN', 'SUPER_ADMIN'])
-  role!: 'STUDENT' | 'TEACHER' | 'ADMIN' | 'SUPER_ADMIN';
+  @IsIn(['STUDENT', 'TEACHER', 'ADMIN', 'SUPER_ADMIN', 'REGISTRAR'])
+  role!: 'STUDENT' | 'TEACHER' | 'ADMIN' | 'SUPER_ADMIN' | 'REGISTRAR';
 
   // Required for students; optional for staff
   @IsOptional()

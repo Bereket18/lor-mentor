@@ -98,7 +98,7 @@ export class EnrollmentLedgerService {
           data: { validTo: at },
         });
       }
-      return t.enrollment.create({
+      const created = await t.enrollment.create({
         data: {
           studentId: input.studentId,
           batchId: input.batchId,
@@ -111,9 +111,73 @@ export class EnrollmentLedgerService {
           previousEnrollmentId: previous?.id ?? null,
         },
       });
+
+      // Carry the student's open per-student course rows onto the new row in
+      // the SAME transaction. A promotion, move or status change therefore
+      // never loses an elective/carry-over/transfer course, and a held-back
+      // student is never closed, so their rows stay exactly where they were.
+      if (previous) {
+        await this.carryOpenCourses(t, previous.id, created.id);
+      }
+
+      // Keep the old User.departmentId/academicYearId fields as a DERIVED COPY
+      // of the enrollment, inside the same transaction. The enrollment is the
+      // source of truth once batches are enabled; the copy exists so code that
+      // has not moved to the ledger yet (and the flag-off path) still agrees.
+      const [batch, term] = await Promise.all([
+        t.batch.findUnique({
+          where: { id: input.batchId },
+          select: { departmentId: true },
+        }),
+        t.curriculumTerm.findUnique({
+          where: { id: input.termId },
+          select: { semester: { select: { academicYearId: true } } },
+        }),
+      ]);
+      if (batch) {
+        await t.user.update({
+          where: { id: input.studentId },
+          data: {
+            departmentId: batch.departmentId,
+            academicYearId: term?.semester.academicYearId ?? null,
+          },
+        });
+      }
+
+      return created;
     };
 
     return tx ? run(tx) : this.prisma.$transaction(run);
+  }
+
+  /**
+   * Copy the open (ENROLLED) per-student course rows from the ledger row being
+   * closed onto the new one. A promotion uses this in the same transaction, so
+   * a carry-over course survives the advance; a held-back student is never
+   * closed, so their rows stay exactly where they were.
+   */
+  async carryOpenCourses(
+    tx: LedgerTx,
+    fromEnrollmentId: string,
+    toEnrollmentId: string,
+  ): Promise<number> {
+    if (fromEnrollmentId === toEnrollmentId) return 0;
+    const rows = await tx.studentCourseEnrollment.findMany({
+      where: { enrollmentId: fromEnrollmentId, status: 'ENROLLED' },
+      select: { courseId: true, kind: true, reason: true, addedBy: true },
+    });
+    if (!rows.length) return 0;
+    await tx.studentCourseEnrollment.createMany({
+      data: rows.map((row) => ({
+        enrollmentId: toEnrollmentId,
+        courseId: row.courseId,
+        kind: row.kind,
+        reason: row.reason,
+        addedBy: row.addedBy,
+      })),
+      skipDuplicates: true,
+    });
+    return rows.length;
   }
 
   /** Place (or re-place) a student: a new current row with the given status. */

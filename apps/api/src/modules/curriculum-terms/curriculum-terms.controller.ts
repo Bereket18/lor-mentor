@@ -19,26 +19,31 @@ import { UpdateCurriculumTermDto } from './dto/update-curriculum-term.dto';
 /** The term editor (design sections 3.1 and 13). Gated by the academic flag. */
 @Controller('curriculum-terms')
 @UseGuards(AcademicBatchesEnabledGuard, JwtAuthGuard, CapabilityGuard)
-@RequiresCapability('academic.manage')
 export class CurriculumTermsController {
   constructor(private readonly service: CurriculumTermsService) {}
 
   @Get()
+  @RequiresCapability('academic.manage')
   list(@Query('departmentId') departmentId: string) {
     return this.service.list(departmentId);
   }
 
   @Get(':id')
+  @RequiresCapability('academic.manage')
   findOne(@Param('id') id: string) {
     return this.service.findOne(id);
   }
 
+  // Changing the curriculum structure is setup work (ADMIN / SUPER_ADMIN), not
+  // a placement decision: the registrar may read terms but not create or edit.
   @Post()
+  @RequiresCapability('academic.setup')
   create(@Body() dto: CreateCurriculumTermDto) {
     return this.service.create(dto);
   }
 
   @Patch(':id')
+  @RequiresCapability('academic.setup')
   update(@Param('id') id: string, @Body() dto: UpdateCurriculumTermDto) {
     return this.service.update(id, dto);
   }

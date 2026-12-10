@@ -47,7 +47,58 @@ const reviewer = {
   sessionVersion: 0,
 };
 
+const registrar = {
+  id: 'registrar-1',
+  email: 'registrar@example.com',
+  role: 'REGISTRAR',
+  isActive: true,
+  isAnatomyReviewer: false,
+  sessionVersion: 0,
+};
+
 describe('AuthService password-only sessions', () => {
+  describe('REGISTRAR', () => {
+    it('refuses an email-link session for a registrar', async () => {
+      const { service, signAsync } = buildService(registrar);
+
+      await expect(
+        service.issueSession('registrar-1', AuthMethod.EMAIL_LINK),
+      ).rejects.toThrow(PASSWORD_ONLY_MESSAGE);
+      expect(signAsync).not.toHaveBeenCalled();
+    });
+
+    it('refuses a Google session for a registrar', async () => {
+      const { service } = buildService(registrar);
+
+      await expect(
+        service.issueSession('registrar-1', AuthMethod.GOOGLE),
+      ).rejects.toThrow(PASSWORD_ONLY_MESSAGE);
+    });
+
+    it('still issues a password session for a registrar', async () => {
+      const { service } = buildService(registrar);
+
+      const session = await service.issueSession(
+        'registrar-1',
+        AuthMethod.PASSWORD,
+      );
+
+      expect(typeof session.accessToken).toBe('string');
+      expect(typeof session.refreshToken).toBe('string');
+    });
+
+    it('rejects a passwordless token refresh for a registrar', async () => {
+      const { service } = buildService(registrar);
+
+      await expect(
+        service.refreshTokens('registrar-1', 0, AuthMethod.EMAIL_LINK),
+      ).rejects.toThrow(UnauthorizedException);
+      await expect(
+        service.refreshTokens('registrar-1', 0, AuthMethod.GOOGLE),
+      ).rejects.toThrow(PASSWORD_ONLY_MESSAGE);
+    });
+  });
+
   describe('issueSession', () => {
     it('refuses an email-link session for an anatomy reviewer', async () => {
       const { service, signAsync } = buildService(reviewer);

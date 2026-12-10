@@ -14,3 +14,13 @@ export function isAcademicBatchesEnabled(
   const value = config.get<string>(ACADEMIC_BATCHES_ENABLED);
   return typeof value === 'string' && value.trim().toLowerCase() === 'true';
 }
+
+/**
+ * The same strict reader for hot-path code with no ConfigService (the course
+ * visibility helper). Reads the environment at call time so a restart picks up
+ * the flag and a test can toggle it per case.
+ */
+export function academicBatchesEnabledInEnv(): boolean {
+  const value = process.env[ACADEMIC_BATCHES_ENABLED];
+  return typeof value === 'string' && value.trim().toLowerCase() === 'true';
+}
