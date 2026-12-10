@@ -28,7 +28,7 @@ test.skip(
 
 /** The exact wording a student sees when the college has not placed them yet. */
 const NO_BATCH_MESSAGE =
-  "Your courses appear once the college assigns your batch. Contact the college office if this looks wrong";
+  "Your courses appear once the college sets up your department and year. Contact the college office if this looks wrong.";
 const NO_SEARCH_MATCH = "No courses match your search.";
 
 const OUT_DIR =

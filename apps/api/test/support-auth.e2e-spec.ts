@@ -117,6 +117,7 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
     const ids = {
       tickets: [] as string[],
       payments: [] as string[],
+      plans: [] as string[],
       users: [] as string[],
     };
 
@@ -226,6 +227,12 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
         where: { userId: { in: ids.users } },
       });
       await prisma.payment.deleteMany({ where: { id: { in: ids.payments } } });
+      // The suite creates its own plan (never reuses another suite's), so it can
+      // safely remove it once its payments are gone. Reusing a plan found with
+      // findFirst made a parallel suite's plan undeletable (Payment_planId_fkey).
+      await prisma.subscriptionPlan.deleteMany({
+        where: { id: { in: ids.plans } },
+      });
       await prisma.user.deleteMany({ where: { id: { in: ids.users } } });
       // The throttler keeps one expiry timer per (route, user) bucket. In the
       // real app the storage's shutdown hook clears them; this suite builds a
@@ -439,16 +446,15 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
 
     describe('payments', () => {
       it("refuses another student's payment", async () => {
-        const plan =
-          (await prisma.subscriptionPlan.findFirst({ select: { id: true } })) ??
-          (await prisma.subscriptionPlan.create({
-            data: {
-              name: `E2E plan ${suffix}`,
-              priceETB: 100,
-              durationMonths: 1,
-            },
-            select: { id: true },
-          }));
+        const plan = await prisma.subscriptionPlan.create({
+          data: {
+            name: `E2E plan ${suffix}`,
+            priceETB: 100,
+            durationMonths: 1,
+          },
+          select: { id: true },
+        });
+        ids.plans.push(plan.id);
 
         const paymentOfB = await prisma.payment.create({
           data: {

@@ -1,16 +1,36 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SubmitAttemptDto } from './dto/submit-attempt.dto';
+import {
+  COURSE_AUDIENCE_SELECT,
+  canOpenCourseById,
+  canOpenMaterial,
+  loadCourseVisibilityActor,
+  materialWhereForActor,
+} from '../courses/course-visibility';
 
 @Injectable()
 export class QuizService {
   constructor(private readonly prisma: PrismaService) {}
 
   // Quizzes for a course = the AI-generated QuizBanks tied to its materials.
-  // Each is annotated with this user's most recent attempt (if any).
+  // Each is annotated with this user's most recent attempt (if any). A course
+  // the caller may not open is 404 (never an empty list), and a student is
+  // limited to banks whose source material is published — the same rule as the
+  // material list and the file guard.
   async getQuizzesForCourse(courseId: string, userId: string) {
+    const actor = await loadCourseVisibilityActor(this.prisma, userId);
+    if (!actor) throw new NotFoundException('Course not found');
+    if (!(await canOpenCourseById(this.prisma, actor, courseId))) {
+      throw new NotFoundException('Course not found');
+    }
+
     const banks = await this.prisma.quizBank.findMany({
-      where: { aiContent: { material: { courseId } } },
+      where: {
+        aiContent: {
+          material: { courseId, ...materialWhereForActor(actor) },
+        },
+      },
       orderBy: { createdAt: 'desc' },
       select: {
         id: true,
@@ -37,8 +57,11 @@ export class QuizService {
     }));
   }
 
-  // Questions for taking the quiz — NEVER includes correctOption.
-  async getQuiz(bankId: string) {
+  // Questions for taking the quiz — NEVER includes correctOption. Reachable
+  // only when the bank's source material is openable by the caller.
+  async getQuiz(bankId: string, userId: string) {
+    await this.assertBankVisible(bankId, userId);
+
     const bank = await this.prisma.quizBank.findUnique({
       where: { id: bankId },
       select: {
@@ -61,6 +84,8 @@ export class QuizService {
 
   // Grade server-side, persist the attempt, return per-question results.
   async submitAttempt(bankId: string, userId: string, dto: SubmitAttemptDto) {
+    await this.assertBankVisible(bankId, userId);
+
     const bank = await this.prisma.quizBank.findUnique({
       where: { id: bankId },
       select: {
@@ -133,6 +158,8 @@ export class QuizService {
   }
 
   async getMyAttempts(bankId: string, userId: string) {
+    await this.assertBankVisible(bankId, userId);
+
     const quiz = await this.prisma.quiz.findUnique({
       where: { quizBankId: bankId },
       select: { id: true },
@@ -144,5 +171,41 @@ export class QuizService {
       orderBy: { completedAt: 'desc' },
       select: { id: true, score: true, totalQ: true, completedAt: true },
     });
+  }
+
+  /**
+   * Throws `NotFoundException` unless the bank's source material is openable by
+   * the caller. Shared by every quiz endpoint so reading, attempting and
+   * listing attempts obey the same visibility rule.
+   */
+  private async assertBankVisible(bankId: string, userId: string) {
+    const bank = await this.prisma.quizBank.findUnique({
+      where: { id: bankId },
+      select: {
+        aiContent: {
+          select: {
+            material: {
+              select: {
+                isPublished: true,
+                course: { select: COURSE_AUDIENCE_SELECT },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!bank) throw new NotFoundException('Quiz not found');
+
+    const actor = await loadCourseVisibilityActor(this.prisma, userId);
+    if (
+      !actor ||
+      !canOpenMaterial(
+        actor,
+        bank.aiContent.material.course,
+        bank.aiContent.material,
+      )
+    ) {
+      throw new NotFoundException('Quiz not found');
+    }
   }
 }

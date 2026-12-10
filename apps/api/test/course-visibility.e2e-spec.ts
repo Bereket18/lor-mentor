@@ -15,7 +15,12 @@ import { CoursesController } from '../src/modules/courses/courses.controller';
 import { CoursesService } from '../src/modules/courses/courses.service';
 import { MaterialsController } from '../src/modules/materials/materials.controller';
 import { MaterialsService } from '../src/modules/materials/materials.service';
+import { FlashcardsController } from '../src/modules/flashcards/flashcards.controller';
+import { FlashcardsService } from '../src/modules/flashcards/flashcards.service';
+import { QuizController } from '../src/modules/quiz/quiz.controller';
+import { QuizService } from '../src/modules/quiz/quiz.service';
 import { SubscriptionsService } from '../src/modules/subscriptions/subscriptions.service';
+import { SubscriptionGuard } from '../src/common/guards/subscription.guard';
 import { isDisposableDatabaseUrl } from '../src/common/utils/disposable-database';
 
 /**
@@ -55,6 +60,11 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
     userIds: string[];
     subscriptionIds: string[];
     planId: string | null;
+    aiContentIds: string[];
+    flashcardSetIds: string[];
+    flashcardIds: string[];
+    quizBankIds: string[];
+    questionIds: string[];
   }
 
   const created: Seeded = {
@@ -66,6 +76,11 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
     userIds: [],
     subscriptionIds: [],
     planId: null,
+    aiContentIds: [],
+    flashcardSetIds: [],
+    flashcardIds: [],
+    quizBankIds: [],
+    questionIds: [],
   };
 
   describe('Course/material visibility matrix (real HTTP, disposable Postgres)', () => {
@@ -93,6 +108,14 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
     let material1 = ''; // course1, published, has file
     let material2 = ''; // course1, unpublished, has file
     let material3 = ''; // course2, published, has file
+    // AI content attached to the published material1 (reachable) and to the
+    // draft material2 (must stay hidden from a student until published).
+    let setPublished = '';
+    let setDraft = '';
+    let cardPublished = ''; // a card in the published set
+    let cardDraft = ''; // a card in the draft set
+    let bankPublished = '';
+    let bankDraft = '';
     let studentA1 = ''; // deptA / yearA1, subscribed
     let studentA1NoSub = ''; // deptA / yearA1, unsubscribed
     let studentA2 = ''; // deptA / yearA2
@@ -131,18 +154,38 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
 
       const moduleRef = await Test.createTestingModule({
         imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true })],
-        controllers: [CoursesController, MaterialsController],
+        controllers: [
+          CoursesController,
+          MaterialsController,
+          FlashcardsController,
+          QuizController,
+        ],
         providers: [
           PrismaService,
           CoursesService,
           MaterialsService,
+          FlashcardsService,
+          QuizService,
           SubscriptionsService,
+          SubscriptionGuard,
           JwtStrategy,
           {
             provide: AiService,
             useValue: {
-              getStatus: jest.fn(),
-              regenerate: jest.fn(),
+              // The AI-flow tests assert the visibility guard in front of
+              // getStatus; the value itself is irrelevant.
+              getStatus: jest
+                .fn()
+                .mockImplementation((materialId: string) =>
+                  prisma.aiContent.findUnique({
+                    where: { materialId },
+                    include: {
+                      flashcardSet: { include: { cards: true } },
+                      quizBank: { include: { questions: true } },
+                    },
+                  }),
+                ),
+              regenerate: jest.fn().mockResolvedValue({ status: 'PENDING' }),
               enqueueGeneration: jest.fn().mockResolvedValue(undefined),
             },
           },
@@ -298,6 +341,68 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       material2 = await createMaterial('Material Two', course1, false);
       material3 = await createMaterial('Material Three', course2, true);
 
+      // ── AI content on a published and on a draft material ─────────
+      // Both materials sit in course1; the only difference is the material's
+      // published flag, which is what the AI-flow tests exercise.
+      const createAiContent = async (materialId: string, label: string) => {
+        const ai = await prisma.aiContent.create({
+          data: {
+            materialId,
+            status: 'COMPLETED',
+            summary: `${label} summary`,
+            keyTopics: [label],
+          },
+          select: { id: true },
+        });
+        created.aiContentIds.push(ai.id);
+
+        const set = await prisma.flashcardSet.create({
+          data: {
+            aiContentId: ai.id,
+            title: `${label} flashcards`,
+            cards: {
+              create: [
+                { front: `${label} Q`, back: `${label} A`, sortOrder: 0 },
+              ],
+            },
+          },
+          select: { id: true, cards: { select: { id: true } } },
+        });
+        created.flashcardSetIds.push(set.id);
+        created.flashcardIds.push(set.cards[0].id);
+
+        const bank = await prisma.quizBank.create({
+          data: {
+            aiContentId: ai.id,
+            questions: {
+              create: [
+                {
+                  text: `${label} question?`,
+                  options: ['a', 'b'],
+                  correctOption: 'a',
+                  sortOrder: 0,
+                },
+              ],
+            },
+          },
+          select: { id: true, questions: { select: { id: true } } },
+        });
+        created.quizBankIds.push(bank.id);
+        created.questionIds.push(bank.questions[0].id);
+
+        return { set, card: set.cards[0].id, bank };
+      };
+
+      const publishedAi = await createAiContent(material1, 'published');
+      setPublished = publishedAi.set.id;
+      cardPublished = publishedAi.card;
+      bankPublished = publishedAi.bank.id;
+
+      const draftAi = await createAiContent(material2, 'draft');
+      setDraft = draftAi.set.id;
+      cardDraft = draftAi.card;
+      bankDraft = draftAi.bank.id;
+
       // ── Subscription for the subscribed student ───────────────────
       const plan = await prisma.subscriptionPlan.create({
         data: {
@@ -337,6 +442,32 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
             { userId: { in: created.userIds } },
           ],
         },
+      });
+      // AI content first: FlashcardSet/QuizBank are children of AiContent and
+      // the relation is Restrict, so they must go before their parent.
+      await prisma.flashcardReview.deleteMany({
+        where: { flashcardSetId: { in: created.flashcardSetIds } },
+      });
+      await prisma.flashcard.deleteMany({
+        where: { id: { in: created.flashcardIds } },
+      });
+      await prisma.flashcardSet.deleteMany({
+        where: { id: { in: created.flashcardSetIds } },
+      });
+      await prisma.quizAttempt.deleteMany({
+        where: { quiz: { quizBankId: { in: created.quizBankIds } } },
+      });
+      await prisma.quiz.deleteMany({
+        where: { quizBankId: { in: created.quizBankIds } },
+      });
+      await prisma.question.deleteMany({
+        where: { id: { in: created.questionIds } },
+      });
+      await prisma.quizBank.deleteMany({
+        where: { id: { in: created.quizBankIds } },
+      });
+      await prisma.aiContent.deleteMany({
+        where: { id: { in: created.aiContentIds } },
       });
       await prisma.material.deleteMany({
         where: { id: { in: created.materialIds } },
@@ -691,6 +822,222 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
           )
         ).body.map((m: { id: string }) => m.id) as string[];
         expect(ids).toContain(explicitDraft);
+      });
+    });
+
+    // ── The Draft/Published toggle is owner-scoped ─────────────────
+    describe('the material publish toggle is owner-scoped', () => {
+      it('refuses a guest with no token (401)', async () => {
+        await request(app.getHttpServer())
+          .patch(`/api/v1/materials/${material1}`)
+          .send({ isPublished: false })
+          .expect(401);
+      });
+
+      it('refuses a student (403)', async () => {
+        await patch(`/api/v1/materials/${material1}`, studentA1, {
+          isPublished: false,
+        }).expect(403);
+        // The refusal must not have changed anything.
+        const material = await prisma.material.findUnique({
+          where: { id: material1 },
+          select: { isPublished: true },
+        });
+        expect(material?.isPublished).toBe(true);
+      });
+
+      it('refuses a teacher who does not own the course (403)', async () => {
+        await patch(`/api/v1/materials/${material1}`, teacher2, {
+          isPublished: false,
+        }).expect(403);
+        const material = await prisma.material.findUnique({
+          where: { id: material1 },
+          select: { isPublished: true },
+        });
+        expect(material?.isPublished).toBe(true);
+      });
+
+      it('lets the owner teacher toggle and an admin toggle, and the student follows', async () => {
+        const off = await patch(
+          `/api/v1/materials/${material1}`,
+          teacher1,
+          { isPublished: false },
+        ).expect(200);
+        expect((off.body as { isPublished: boolean }).isPublished).toBe(false);
+
+        const hiddenIds = (
+          await get(`/api/v1/materials?courseId=${course1}`, studentA1).expect(
+            200,
+          )
+        ).body.map((m: { id: string }) => m.id) as string[];
+        expect(hiddenIds).not.toContain(material1);
+
+        const on = await patch(`/api/v1/materials/${material1}`, admin, {
+          isPublished: true,
+        }).expect(200);
+        expect((on.body as { isPublished: boolean }).isPublished).toBe(true);
+
+        const shownIds = (
+          await get(`/api/v1/materials?courseId=${course1}`, studentA1).expect(
+            200,
+          )
+        ).body.map((m: { id: string }) => m.id) as string[];
+        expect(shownIds).toContain(material1);
+      });
+    });
+
+    // ── AI content must obey the same material visibility ──────────
+    describe('AI content honours material visibility', () => {
+      it('refuses a guest on the AI-status route (401)', async () => {
+        await request(app.getHttpServer())
+          .get(`/api/v1/materials/${material1}/ai-status`)
+          .expect(401);
+      });
+
+      it('a subscribed student reads AI content for a published material', async () => {
+        const { body } = await get(
+          `/api/v1/materials/${material1}/ai-status`,
+          studentA1,
+        ).expect(200);
+        expect((body as { status: string }).status).toBe('COMPLETED');
+      });
+
+      it('a student cannot read AI content for an unpublished material (404, no content)', async () => {
+        const res = await get(
+          `/api/v1/materials/${material2}/ai-status`,
+          studentA1,
+        ).expect(404);
+        expect(JSON.stringify(res.body)).not.toMatch(/draft summary/);
+      });
+
+      it("a student cannot read AI content in another year's material (404)", async () => {
+        await get(`/api/v1/materials/${material3}/ai-status`, studentA1).expect(
+          404,
+        );
+      });
+
+      it('the owner teacher can read AI content for their own draft material', async () => {
+        await get(`/api/v1/materials/${material2}/ai-status`, teacher1).expect(
+          200,
+        );
+      });
+
+      it('another teacher cannot read AI content for a material they do not own (404)', async () => {
+        await get(`/api/v1/materials/${material1}/ai-status`, teacher2).expect(
+          404,
+        );
+      });
+
+      it('refuses a guest on the flashcard list (401)', async () => {
+        await request(app.getHttpServer())
+          .get(`/api/v1/flashcards?courseId=${course1}`)
+          .expect(401);
+      });
+
+      it('a student flashcard list excludes a draft material’s set', async () => {
+        const ids = (
+          await get(`/api/v1/flashcards?courseId=${course1}`, studentA1).expect(
+            200,
+          )
+        ).body.map((s: { id: string }) => s.id) as string[];
+        expect(ids).toContain(setPublished);
+        expect(ids).not.toContain(setDraft);
+      });
+
+      it('a student flashcard list for a course they cannot open is 404', async () => {
+        await get(`/api/v1/flashcards?courseId=${course2}`, studentA1).expect(
+          404,
+        );
+      });
+
+      it('a student cannot open a draft material’s flashcard set (404)', async () => {
+        const res = await get(`/api/v1/flashcards/${setDraft}`, studentA1).expect(
+          404,
+        );
+        expect(JSON.stringify(res.body)).not.toMatch(/draft Q|draft A/);
+      });
+
+      it('a student can open a published material’s flashcard set', async () => {
+        const { body } = await get(
+          `/api/v1/flashcards/${setPublished}`,
+          studentA1,
+        ).expect(200);
+        expect((body as { cards: unknown[] }).cards.length).toBeGreaterThan(0);
+      });
+
+      it('a student cannot review a card in a draft material’s set (404)', async () => {
+        await post(`/api/v1/flashcards/${setDraft}/review`, studentA1, {
+          cardId: cardDraft,
+          isKnown: true,
+        }).expect(404);
+      });
+
+      it('a student quiz list excludes a draft material’s bank', async () => {
+        const ids = (
+          await get(`/api/v1/quizzes?courseId=${course1}`, studentA1).expect(200)
+        ).body.map((b: { id: string }) => b.id) as string[];
+        expect(ids).toContain(bankPublished);
+        expect(ids).not.toContain(bankDraft);
+      });
+
+      it('a student quiz list for a course they cannot open is 404', async () => {
+        await get(`/api/v1/quizzes?courseId=${course2}`, studentA1).expect(404);
+      });
+
+      it('a student cannot open a draft material’s quiz (404, no question text)', async () => {
+        const res = await get(`/api/v1/quizzes/${bankDraft}`, studentA1).expect(
+          404,
+        );
+        expect(JSON.stringify(res.body)).not.toMatch(/draft question/);
+      });
+
+      it('a student cannot submit an attempt to a draft material’s quiz (404)', async () => {
+        await post(`/api/v1/quizzes/${bankDraft}/attempt`, studentA1, {
+          answers: [],
+        }).expect(404);
+      });
+
+      it('a student can open a published material’s quiz', async () => {
+        await get(`/api/v1/quizzes/${bankPublished}`, studentA1).expect(200);
+      });
+
+      it('the owner teacher can run AI regeneration on their own draft material', async () => {
+        await post(
+          `/api/v1/materials/${material2}/ai-regenerate`,
+          teacher1,
+          {},
+        ).expect(201);
+      });
+
+      it('another teacher cannot regenerate AI for a foreign material (403)', async () => {
+        await post(`/api/v1/materials/${material1}/ai-regenerate`, teacher2, {
+        }).expect(403);
+      });
+
+      it('a student cannot reach the teacher-only AI regeneration route (403)', async () => {
+        await post(`/api/v1/materials/${material2}/ai-regenerate`, studentA1, {
+        }).expect(403);
+      });
+
+      it('generating AI content never flips a material to published', async () => {
+        await post(
+          `/api/v1/materials/${material2}/ai-regenerate`,
+          teacher1,
+          {},
+        ).expect(201);
+
+        const material = await prisma.material.findUnique({
+          where: { id: material2 },
+          select: { isPublished: true },
+        });
+        expect(material?.isPublished).toBe(false);
+
+        const ids = (
+          await get(`/api/v1/materials?courseId=${course1}`, studentA1).expect(
+            200,
+          )
+        ).body.map((m: { id: string }) => m.id) as string[];
+        expect(ids).not.toContain(material2);
       });
     });
 
