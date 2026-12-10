@@ -17,9 +17,9 @@ enum Role {
   SUPER_ADMIN
   // REGISTRAR is admin-class for sign-in and placement work but limited in
   // powers: it sets student status and advances batches and never touches
-  // payments or content (design section 10). The enum value is additive and
-  // inert until the slice-2 auth/UX wiring grants it; no existing code path
-  // creates a REGISTRAR, so nothing changes while the flag is off.
+  // payments or content (design section 10). Wired in slice 1: password-only
+  // sign-in, the academic.manage capability and the admin portal. No existing
+  // code path creates a REGISTRAR except a SUPER_ADMIN.
   REGISTRAR
 }
 
@@ -743,6 +743,8 @@ model Material {
 
   course          Course           @relation(fields: [courseId], references: [id])
   offering        CourseOffering?  @relation(fields: [offeringId], references: [id])
+  copiedFromMaterial Material?     @relation("MaterialCopy", fields: [copiedFromMaterialId], references: [id], onDelete: SetNull)
+  copiedToMaterials  Material[]    @relation("MaterialCopy")
   aiContent       AiContent?
   progressRecords ProgressRecord[]
 
@@ -781,7 +783,9 @@ model CurriculumTerm {
   promotionsTo   PromotionRun[] @relation("PromotionToTerm")
 
   @@unique([departmentId, level, semesterNumber])
-  @@index([departmentId, sequence])
+  // Term order is unique per department; the service re-sequences in a
+  // transaction when it supports reordering (see the 20261209150000 migration).
+  @@unique([departmentId, sequence])
 }
 
 // ─── BATCHES (design section 3.2) ─────────────
@@ -847,6 +851,13 @@ model Enrollment {
   batch   Batch          @relation(fields: [batchId], references: [id])
   term    CurriculumTerm @relation(fields: [termId], references: [id])
   courses StudentCourseEnrollment[]
+  // The run that opened this row, if any. RESTRICT keeps a run from vanishing
+  // while the ledger still points at it.
+  promotionRun       PromotionRun? @relation("EnrollmentPromotionRun", fields: [promotionRunId], references: [id], onDelete: Restrict)
+  // The row this one replaced (repeat/transfer/reinstate chain). SET NULL so a
+  // pruned predecessor never deletes the survivor.
+  previousEnrollment Enrollment?  @relation("EnrollmentChain", fields: [previousEnrollmentId], references: [id], onDelete: SetNull)
+  nextEnrollments    Enrollment[] @relation("EnrollmentChain")
 
   @@index([studentId, validFrom])
   @@index([batchId, termId, status])
@@ -878,6 +889,7 @@ model PromotionRun {
   fromTerm CurriculumTerm @relation("PromotionFromTerm", fields: [fromTermId], references: [id])
   toTerm   CurriculumTerm? @relation("PromotionToTerm", fields: [toTermId], references: [id])
   actor    User           @relation("PromotionActor", fields: [actorId], references: [id])
+  enrollments Enrollment[] @relation("EnrollmentPromotionRun")
 
   @@index([batchId, createdAt])
 }
@@ -901,6 +913,8 @@ model CourseOffering {
   term     CurriculumTerm @relation(fields: [curriculumTermId], references: [id])
   teachers CourseOfferingTeacher[]
   materials Material[]
+  copiedFromOffering CourseOffering?  @relation("OfferingCopy", fields: [copiedFromOfferingId], references: [id], onDelete: SetNull)
+  copiedToOfferings  CourseOffering[] @relation("OfferingCopy")
 
   @@unique([courseId, batchId, curriculumTermId])
   @@index([batchId, curriculumTermId])
