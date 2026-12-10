@@ -19,11 +19,13 @@ import {
  */
 
 test.describe("student course empty states", () => {
-  test("no courses shows the college-assigns-your-batch message, verbatim", () => {
+  test("no courses shows the neutral college-placement message, verbatim", () => {
     expect(coursesEmptyMessage(0, 0)).toBe(NO_BATCH_COURSES_MESSAGE);
     // The exact wording the review asked for, so a reword is a test failure.
+    // Deliberately does NOT say "batch": batches ship with
+    // ACADEMIC_BATCHES_ENABLED (see student-courses.ts).
     expect(NO_BATCH_COURSES_MESSAGE).toBe(
-      "Your courses appear once the college assigns your batch. Contact the college office if this looks wrong",
+      "Your courses appear once the college sets up your department and year. Contact the college office if this looks wrong.",
     );
   });
 

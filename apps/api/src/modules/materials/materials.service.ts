@@ -17,6 +17,7 @@ import {
   canOpenMaterial,
   courseWhereForActor,
   loadCourseVisibilityActor,
+  loadOpenableMaterial,
   materialWhereForActor,
 } from '../courses/course-visibility';
 import {
@@ -38,12 +39,39 @@ export class MaterialsService {
     private readonly aiService: AiService,
   ) {}
 
-  async getAiStatusForMaterial(materialId: string) {
+  // AI status/summary for a material. The material must be openable by the
+  // caller (course visibility + the material's own published state for a
+  // student), exactly like `findOne`; an unpublished or foreign material is
+  // reported as missing so its existence — and its AI content — is never
+  // revealed. A student who can open a published material still needs an
+  // active subscription, enforced by SubscriptionGuard on the route.
+  async getAiStatusForMaterial(materialId: string, userId: string) {
+    await this.assertMaterialVisible(materialId, userId);
     return this.aiService.getStatus(materialId);
   }
 
-  async regenerateAiForMaterial(materialId: string) {
+  // Re-run AI generation. Teacher/admin only at the route, and here the caller
+  // must manage the material's course (owner teacher, or an admin) — the same
+  // ownership rule as update/remove — so a teacher cannot regenerate AI content
+  // for another teacher's material. A draft may be regenerated: generation
+  // never changes the material's published state.
+  async regenerateAiForMaterial(
+    materialId: string,
+    userId: string,
+    role: string,
+  ) {
+    await this.assertCanManageMaterial(materialId, userId, role);
     return this.aiService.regenerate(materialId);
+  }
+
+  /** Throws 404 unless the caller may open this material. */
+  private async assertMaterialVisible(materialId: string, userId: string) {
+    const actor = await loadCourseVisibilityActor(this.prisma, userId);
+    const material = actor
+      ? await loadOpenableMaterial(this.prisma, actor, materialId)
+      : null;
+    if (!material) throw new NotFoundException('Material not found');
+    return material;
   }
 
   // List materials for a course without exposing internal file paths.

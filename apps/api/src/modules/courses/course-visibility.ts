@@ -199,3 +199,52 @@ export function materialWhereForActor(
   if (actor.role === 'STUDENT') return { isPublished: true };
   return {};
 }
+
+/**
+ * Loads a material together with the course audience fields and returns its id
+ * and course id only when the actor may open it — course visibility first, then
+ * the material's own published state for a student (the same `canOpenMaterial`
+ * rule the list, the detail and the file guard use).
+ *
+ * AI content (the AI status/summary, flashcards and quiz banks) is always
+ * attached to a material. Every AI-content endpoint resolves the caller's reach
+ * through this one helper, so an unpublished material's AI content is never
+ * reachable by a student and a material in a course the caller cannot open is
+ * treated as missing (the caller throws `NotFoundException`). Returns `null`
+ * when the material does not exist or is not openable.
+ */
+export async function loadOpenableMaterial(
+  prisma: PrismaService,
+  actor: CourseVisibilityActor,
+  materialId: string,
+): Promise<{ id: string; courseId: string } | null> {
+  const material = await prisma.material.findUnique({
+    where: { id: materialId },
+    select: {
+      id: true,
+      courseId: true,
+      isPublished: true,
+      course: { select: COURSE_AUDIENCE_SELECT },
+    },
+  });
+  if (!material) return null;
+  if (!canOpenMaterial(actor, material.course, material)) return null;
+  return { id: material.id, courseId: material.courseId };
+}
+
+/**
+ * The courses an actor may open, for a courseId-keyed AI endpoint (flashcards
+ * / quiz list). Returns true when the actor may open the course; the caller
+ * throws `NotFoundException` otherwise, mirroring `GET /materials?courseId`.
+ */
+export async function canOpenCourseById(
+  prisma: PrismaService,
+  actor: CourseVisibilityActor,
+  courseId: string,
+): Promise<boolean> {
+  const course = await prisma.course.findFirst({
+    where: { id: courseId, ...courseWhereForActor(actor) },
+    select: { id: true },
+  });
+  return course !== null;
+}
