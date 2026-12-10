@@ -421,6 +421,7 @@ export function validateEnv(
     'PAYMENTS_RECONCILIATION_ENABLED',
     'SUBSCRIPTION_SWEEPER_ENABLED',
     'SUBSCRIPTION_REMINDERS_ENABLED',
+    'ACADEMIC_BATCHES_ENABLED',
   ]) {
     const value = config[key];
     if (value === undefined || value === null || value === '') continue;

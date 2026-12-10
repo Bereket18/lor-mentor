@@ -1,5 +1,11 @@
 // -- User --------------------------------------------------
-export type Role = "GUEST" | "STUDENT" | "TEACHER" | "ADMIN" | "SUPER_ADMIN";
+export type Role =
+  | "GUEST"
+  | "STUDENT"
+  | "TEACHER"
+  | "ADMIN"
+  | "SUPER_ADMIN"
+  | "REGISTRAR";
 
 export interface User {
   id: string;

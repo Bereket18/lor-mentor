@@ -6,11 +6,37 @@ import {
 } from './audit-action.util';
 
 describe('audit action descriptors', () => {
-  it('recognises admin roles only', () => {
+  it('recognises admin-class roles only', () => {
     expect(isAdminRole('ADMIN')).toBe(true);
     expect(isAdminRole('SUPER_ADMIN')).toBe(true);
+    // The registrar's academic mutations are audited; its action labels sit
+    // beside the admin ones even though the audit log stays SUPER_ADMIN-only.
+    expect(isAdminRole('REGISTRAR')).toBe(true);
     expect(isAdminRole('TEACHER')).toBe(false);
     expect(isAdminRole(null)).toBe(false);
+  });
+
+  it('labels the academic surface mutations', () => {
+    expect(describeAuditEvent('Enrollments', 'place')).toMatchObject({
+      action: 'enrollments.place',
+      label: 'Placed student in a batch',
+      entityType: 'Enrollment',
+      category: 'Academic',
+    });
+    expect(describeAuditEvent('Promotions', 'advance')).toMatchObject({
+      action: 'promotions.advance',
+      label: 'Advanced a batch to its next term',
+      entityType: 'PromotionRun',
+      category: 'Academic',
+    });
+    expect(describeAuditEvent('SetupWizard', 'createYear')).toMatchObject({
+      action: 'setupWizard.createYear',
+      label: 'Created academic year',
+      category: 'Academic',
+    });
+    expect(auditLabelForAction('offerings.addTeacher')).toBe(
+      'Assigned teacher to offering',
+    );
   });
 
   it('describes a user role change', () => {

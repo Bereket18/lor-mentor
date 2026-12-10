@@ -478,6 +478,7 @@ describe('validateEnv', () => {
     'PAYMENTS_RECONCILIATION_ENABLED',
     'SUBSCRIPTION_SWEEPER_ENABLED',
     'SUBSCRIPTION_REMINDERS_ENABLED',
+    'ACADEMIC_BATCHES_ENABLED',
   ])('rejects a non-boolean %s', (key) => {
     expect(() =>
       validateEnv({

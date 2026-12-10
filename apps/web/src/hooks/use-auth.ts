@@ -68,7 +68,12 @@ export function useAuth() {
   // Convenience booleans
   const isLoggedIn = !!user;
   const isSuperAdmin = user?.role === "SUPER_ADMIN";
+  // isAdmin stays the two administrators: payments/users/plans/audit pages
+  // check it, and the registrar must not open those.
   const isAdmin = user?.role === "ADMIN" || user?.role === "SUPER_ADMIN";
+  const isRegistrar = user?.role === "REGISTRAR";
+  // Staff = anyone who belongs in the admin shell (admins + registrar).
+  const isAdminArea = isAdmin || isRegistrar;
   const isTeacher = user?.role === "TEACHER";
   const isStudent = user?.role === "STUDENT";
 
@@ -78,6 +83,8 @@ export function useAuth() {
     isLoggedIn,
     isSuperAdmin,
     isAdmin,
+    isRegistrar,
+    isAdminArea,
     isTeacher,
     isStudent,
     login,

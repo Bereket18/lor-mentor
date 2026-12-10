@@ -31,6 +31,12 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { AuditModule } from './modules/audit/audit.module';
 import { AnatomyModule } from './modules/anatomy/anatomy.module';
 import { SupportModule } from './modules/support/support.module';
+import { BatchesModule } from './modules/batches/batches.module';
+import { CurriculumTermsModule } from './modules/curriculum-terms/curriculum-terms.module';
+import { EnrollmentsModule } from './modules/enrollments/enrollments.module';
+import { PromotionsModule } from './modules/promotions/promotions.module';
+import { OfferingsModule } from './modules/offerings/offerings.module';
+import { SetupWizardModule } from './modules/setup-wizard/setup-wizard.module';
 
 @Module({
   imports: [
@@ -70,6 +76,12 @@ import { SupportModule } from './modules/support/support.module';
     AuditModule,
     AnatomyModule,
     SupportModule,
+    BatchesModule,
+    CurriculumTermsModule,
+    EnrollmentsModule,
+    PromotionsModule,
+    OfferingsModule,
+    SetupWizardModule,
   ],
   controllers: [AppController],
   providers: [

@@ -2,7 +2,10 @@
 
 import Link from "next/link";
 import { Users, CreditCard, BookOpen, Layers, HeartPulse } from "lucide-react";
+import { useAuth } from "@/hooks/use-auth";
 
+// Each card is limited to the roles the API behind it accepts. The registrar
+// has no card until the academic screens ship with the next release.
 const cards = [
   {
     href: "/admin/users",
@@ -37,6 +40,9 @@ const cards = [
 ];
 
 export default function AdminOverviewPage() {
+  const { isRegistrar } = useAuth();
+  const visibleCards = isRegistrar ? [] : cards;
+
   return (
     <div className="max-w-4xl mx-auto space-y-8">
       <div>
@@ -44,12 +50,14 @@ export default function AdminOverviewPage() {
           Admin Overview
         </h1>
         <p className="text-sm text-secondary">
-          Manage Lor Mentor platform settings and content
+          {isRegistrar
+            ? "Your registrar workspace. Academic structure tools arrive with the next release."
+            : "Manage Lor Mentor platform settings and content"}
         </p>
       </div>
 
       <div className="grid sm:grid-cols-2 gap-4">
-        {cards.map((card) => (
+        {visibleCards.map((card) => (
           <Link
             key={card.href}
             href={card.href}
