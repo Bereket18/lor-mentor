@@ -47,10 +47,23 @@ const teacherNav = [
   { href: "/profile", icon: User, label: "Profile" },
 ];
 
+// The registrar's academic screens arrive with the next release; until then
+// only the (static) overview is reachable, never a link the API refuses.
+const registrarNav = [
+  { href: "/admin", icon: LayoutDashboard, label: "Overview" },
+  { href: "/profile", icon: User, label: "Profile" },
+];
+
 export function MobileNav() {
   const pathname = usePathname();
-  const { isAdmin, isTeacher } = useAuth();
-  const items = isAdmin ? adminNav : isTeacher ? teacherNav : studentNav;
+  const { isAdmin, isRegistrar, isTeacher } = useAuth();
+  const items = isRegistrar
+    ? registrarNav
+    : isAdmin
+      ? adminNav
+      : isTeacher
+        ? teacherNav
+        : studentNav;
 
   return (
     <nav

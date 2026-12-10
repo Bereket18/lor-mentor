@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../prisma/prisma.service';
+import { academicBatchesEnabledInEnv } from '../../common/academic-batches';
 
 /**
  * Course / material visibility — THE single rule.
@@ -112,10 +113,33 @@ export async function loadCourseVisibilityActor(
   prisma: PrismaService,
   userId: string,
 ): Promise<CourseVisibilityActor | null> {
-  return prisma.user.findUnique({
+  const user = await prisma.user.findUnique({
     where: { id: userId },
     select: COURSE_VISIBILITY_ACTOR_SELECT,
   });
+  if (!user) return null;
+
+  // With batches enabled the enrollment ledger is the source of truth. A
+  // student's placement is read from their CURRENT row (batch department +
+  // term's academic year) rather than the derived User columns, so an advance
+  // takes effect the moment it commits. The User columns are kept in sync in
+  // the same transaction by the ledger, so this is consistent either way.
+  if (user.role !== 'STUDENT' || !academicBatchesEnabledInEnv()) {
+    return user;
+  }
+  const current = await prisma.enrollment.findFirst({
+    where: { studentId: userId, validTo: null },
+    select: {
+      batch: { select: { departmentId: true } },
+      term: { select: { semester: { select: { academicYearId: true } } } },
+    },
+  });
+  if (!current) return user;
+  return {
+    ...user,
+    departmentId: current.batch.departmentId,
+    academicYearId: current.term.semester.academicYearId,
+  };
 }
 
 /**

@@ -15,6 +15,12 @@ enum Role {
   TEACHER
   ADMIN
   SUPER_ADMIN
+  // REGISTRAR is admin-class for sign-in and placement work but limited in
+  // powers: it sets student status and advances batches and never touches
+  // payments or content (design section 10). Wired in slice 1: password-only
+  // sign-in, the academic.manage capability and the admin portal. No existing
+  // code path creates a REGISTRAR except a SUPER_ADMIN.
+  REGISTRAR
 }
 
 enum MaterialType {
@@ -152,6 +158,54 @@ enum AuthProvider {
   GOOGLE
 }
 
+// ─── ACADEMIC STRUCTURE ENUMS ─────────────────
+// Lifecycle of a persistent batch (group). A batch is created PLANNED, opened
+// ACTIVE, and ends GRADUATED (advanced past the last term), SUSPENDED or
+// CLOSED. Only an admin or registrar sets it.
+enum BatchStatus {
+  PLANNED
+  ACTIVE
+  GRADUATED
+  SUSPENDED
+  CLOSED
+}
+
+// A student's position. PENDING_PLACEMENT and GRADUATED are lifecycle states
+// (placement, advancing past the last term); the other four are set only by a
+// person (registrar/admin) and are never computed.
+enum EnrollmentStatus {
+  PENDING_PLACEMENT
+  ACTIVE
+  INACTIVE
+  DROPPED
+  NOT_ELIGIBLE
+  GRADUATED
+}
+
+// Why a course is on one student's list: it came from their batch offerings,
+// or the registrar added it as a carry-over, an elective, or a transfer credit.
+enum CourseEnrollmentKind {
+  BATCH
+  CARRY_OVER
+  ELECTIVE
+  TRANSFER
+}
+
+enum CourseEnrollmentStatus {
+  ENROLLED
+  DROPPED
+}
+
+// The lifecycle of one advance (PromotionRun). DRAFT before commit, COMMITTED
+// after, then UNDONE (every affected student reverted) or UNDONE_PARTIAL
+// (some students were touched since the run and were left alone).
+enum PromotionStatus {
+  DRAFT
+  COMMITTED
+  UNDONE
+  UNDONE_PARTIAL
+}
+
 // ─── USERS ────────────────────────────────────
 model User {
   id                  String    @id @default(cuid())
@@ -227,6 +281,11 @@ model User {
   authIdentities   AuthIdentity[]
   oauthTransactions AuthOAuthTransaction[]
   enrollmentGrants EnrollmentGrant[]
+  // ── Academic structure (batches/enrollment addendum) ──
+  enrollments      Enrollment[]  @relation("EnrollmentStudent")
+  enrollmentActions Enrollment[] @relation("EnrollmentActor")
+  promotionsCreated PromotionRun[] @relation("PromotionActor")
+  offeringTeachers CourseOfferingTeacher[] @relation("OfferingTeacher")
 
   @@index([email])
   @@index([role])
@@ -576,11 +635,25 @@ model Department {
   // academic year provisions this many semesters (Semester 1..N). Default 2
   // matches every Lorcan programme and every pre-existing row.
   semesterCount Int    @default(2)
+  // ── Batch/enrollment addendum (design sections 2-5) ──
+  // The on-screen noun for a batch ("batch", "group", "section"). Display only.
+  batchNoun           String  @default("batch")
+  // Show the "Previous semesters" section; the per-status policy still applies.
+  allowEarlierTerms   Boolean @default(true)
+  // How long a GRADUATED student keeps read-only access.
+  graduatedAccessDays Int     @default(30)
+  // Per-status access overrides; null falls back to the section 5.2 defaults.
+  accessPolicy        Json?
+  // Off by default: the registrar assigns the batch. Only when true may a
+  // student pick among matching open batches at registration.
+  studentMayChooseBatch Boolean @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   academicYears AcademicYear[] // ✅ Fixed: Inverse tracking array added cleanly
   users         User[]
+  curriculumTerms CurriculumTerm[]
+  batches       Batch[]
 }
 
 model AcademicYear {
@@ -588,6 +661,9 @@ model AcademicYear {
   departmentId String
   label        String
   isArchived   Boolean  @default(false)
+  // Study level number (1..N) set by the setup wizard; optional so existing
+  // rows are untouched and a dev-only helper can derive it later.
+  levelNumber  Int?
   createdAt    DateTime @default(now())
 
   department Department @relation(fields: [departmentId], references: [id])
@@ -604,6 +680,7 @@ model Semester {
 
   academicYear AcademicYear @relation(fields: [academicYearId], references: [id])
   courses      Course[]
+  curriculumTerm CurriculumTerm?
 }
 
 // ─── COURSES ──────────────────────────────────
@@ -617,6 +694,9 @@ model Course {
   isPublished Boolean  @default(false)
   isArchived  Boolean  @default(false)
   sortOrder   Int      @default(0)
+  // Whether materials from this course in an earlier batch may be shared with
+  // later batches (design section 8). Default true keeps today's behaviour.
+  allowLaterBatchSharing Boolean @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -626,6 +706,8 @@ model Course {
   quizzes       Quiz[]
   announcements Announcement[] // ✅ Explicit relation tracker mapped here
   forumSection  ForumSection?
+  offerings     CourseOffering[]
+  studentEnrollments StudentCourseEnrollment[]
 
   @@index([semesterId])
   @@index([teacherId])
@@ -646,13 +728,229 @@ model Material {
   isPublished Boolean     @default(true)
   sortOrder  Int          @default(0)
   uploadedBy String
+  // ── Offerings addendum (design section 8) ──
+  // Set when the material is attached to a batch offering rather than left at
+  // the curriculum course. Null keeps every existing row valid.
+  offeringId String?
+  // A teacher can hide one file from later batches; the course flag turns the
+  // whole "from earlier batches" section off.
+  shareWithLaterBatches Boolean @default(true)
+  // Set when this row was cloned by copy-forward, so edits never leak between
+  // batches.
+  copiedFromMaterialId String?
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @updatedAt
 
   course          Course           @relation(fields: [courseId], references: [id])
+  offering        CourseOffering?  @relation(fields: [offeringId], references: [id])
+  copiedFromMaterial Material?     @relation("MaterialCopy", fields: [copiedFromMaterialId], references: [id], onDelete: SetNull)
+  copiedToMaterials  Material[]    @relation("MaterialCopy")
   aiContent       AiContent?
   progressRecords ProgressRecord[]
 
+  @@index([courseId])
+  @@index([offeringId])
+}
+
+// ─── CURRICULUM TERMS (design section 3.1) ────
+// A CurriculumTerm wraps an existing Semester so every Course keeps its
+// semesterId and its content does not move. It adds the ordered, department-
+// scoped view (level + semesterNumber + sequence) that batches sit at.
+model CurriculumTerm {
+  id             String  @id @default(cuid())
+  departmentId   String
+  // The existing Semester row this term wraps (one term per semester).
+  semesterId     String  @unique
+  // Study year number, 1..N.
+  level          Int
+  // 1..semesterCount within the level.
+  semesterNumber Int
+  // Global order within the department.
+  sequence       Int
+  // "Year 2 - Semester 1" (display).
+  label          String
+  // Locked once a batch has used it; editing is refused after that.
+  isLocked       Boolean @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  department Department @relation(fields: [departmentId], references: [id])
+  semester   Semester   @relation(fields: [semesterId], references: [id])
+  batches    Batch[]
+  offerings  CourseOffering[]
+  enrollments Enrollment[]
+  promotionsFrom PromotionRun[] @relation("PromotionFromTerm")
+  promotionsTo   PromotionRun[] @relation("PromotionToTerm")
+
+  @@unique([departmentId, level, semesterNumber])
+  // Term order is unique per department; the service re-sequences in a
+  // transaction when it supports reordering (see the 20261209150000 migration).
+  @@unique([departmentId, sequence])
+}
+
+// ─── BATCHES (design section 3.2) ─────────────
+// A batch is ONE persistent group ("2026-A") created once. It sits at a
+// CurriculumTerm (currentTermId) and is advanced by shifting that pointer; the
+// group is never recreated. Students have their own Enrollment position.
+model Batch {
+  id            String      @id @default(cuid())
+  departmentId  String
+  // Free text, unique per department, default "{intakeYear}-A".
+  code          String
+  // The college's own identifier; display/search only, never a key.
+  collegeCode   String?
+  displayName   String
+  intakeYear    Int
+  // WHERE THE GROUP SITS NOW (pointer), or null before it is assigned a term.
+  currentTermId String?
+  isOpen        Boolean     @default(false)
+  autoConfirm   Boolean     @default(false)
+  status        BatchStatus @default(PLANNED)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  department  Department      @relation(fields: [departmentId], references: [id])
+  currentTerm CurriculumTerm? @relation(fields: [currentTermId], references: [id])
+  enrollments Enrollment[]
+  offerings   CourseOffering[]
+  promotions  PromotionRun[]
+
+  @@unique([departmentId, code])
+  @@index([departmentId, intakeYear])
+  @@index([currentTermId])
+}
+
+// ─── ENROLLMENT LEDGER (design section 3.3) ───
+// A student's position is their own Enrollment row (batch + own term + status).
+// The table is an APPEND-ONLY history: every promotion, move or status change
+// closes the current row (validTo) and opens a new one. Nothing is mutated in
+// place. A student has at most one current row, enforced by the raw partial
+// unique index `enrollment_one_current` (see the migration).
+model Enrollment {
+  id                    String           @id @default(cuid())
+  studentId             String
+  batchId               String
+  // THE STUDENT'S OWN TERM (may lag the batch pointer for a held-back student).
+  termId                String
+  status                EnrollmentStatus
+  // Confidential: visible only to registrar/admin/super-admin; serializers
+  // strip it for teacher/student responses. Required for NOT_ELIGIBLE.
+  reason                String?
+  validFrom             DateTime         @default(now())
+  // null = the current row (the partial unique index keys on this).
+  validTo               DateTime?
+  // Set when this row was opened by an advance.
+  promotionRunId        String?
+  // The registrar/admin who wrote this row.
+  actorId               String?
+  // Chain for repeat/transfer/reinstate.
+  previousEnrollmentId  String?
+
+  student User           @relation("EnrollmentStudent", fields: [studentId], references: [id])
+  actor   User?          @relation("EnrollmentActor", fields: [actorId], references: [id])
+  batch   Batch          @relation(fields: [batchId], references: [id])
+  term    CurriculumTerm @relation(fields: [termId], references: [id])
+  courses StudentCourseEnrollment[]
+  // The run that opened this row, if any. RESTRICT keeps a run from vanishing
+  // while the ledger still points at it.
+  promotionRun       PromotionRun? @relation("EnrollmentPromotionRun", fields: [promotionRunId], references: [id], onDelete: Restrict)
+  // The row this one replaced (repeat/transfer/reinstate chain). SET NULL so a
+  // pruned predecessor never deletes the survivor.
+  previousEnrollment Enrollment?  @relation("EnrollmentChain", fields: [previousEnrollmentId], references: [id], onDelete: SetNull)
+  nextEnrollments    Enrollment[] @relation("EnrollmentChain")
+
+  @@index([studentId, validFrom])
+  @@index([batchId, termId, status])
+}
+
+// ─── PROMOTION RUNS (design section 6) ────────
+// One advance of a batch, recorded so it can be undone within 24 hours. The
+// snapshot holds the member ids, per-student outcome and next-term offerings
+// at preview time; it exists ONLY for undo. The ledger is the history.
+model PromotionRun {
+  id                 String          @id @default(cuid())
+  batchId            String
+  fromTermId         String
+  // null = graduation.
+  toTermId           String?
+  status             PromotionStatus
+  // member ids + outcomes (moved/held/left) + next-term offerings/teachers.
+  snapshot           Json
+  // Optimistic lock, must equal Batch.currentTermId when the guarded update
+  // runs; the second concurrent advance updates zero rows and gets a 409.
+  expectedFromTermId String
+  actorId            String
+  createdAt          DateTime        @default(now())
+  committedAt        DateTime?
+  undoExpiresAt      DateTime?
+  undoneAt           DateTime?
+
+  batch    Batch          @relation(fields: [batchId], references: [id])
+  fromTerm CurriculumTerm @relation("PromotionFromTerm", fields: [fromTermId], references: [id])
+  toTerm   CurriculumTerm? @relation("PromotionToTerm", fields: [toTermId], references: [id])
+  actor    User           @relation("PromotionActor", fields: [actorId], references: [id])
+  enrollments Enrollment[] @relation("EnrollmentPromotionRun")
+
+  @@index([batchId, createdAt])
+}
+
+// ─── COURSE OFFERINGS (design section 8) ──────
+// Delivery of one course to one batch at one term, with its own teaching set.
+// The same course in two batches is two offerings with two teaching sets.
+model CourseOffering {
+  id                   String   @id @default(cuid())
+  courseId             String
+  batchId              String
+  curriculumTermId     String
+  isPublished          Boolean  @default(false)
+  // Set when this offering was cloned by copy-forward.
+  copiedFromOfferingId String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  course   Course         @relation(fields: [courseId], references: [id])
+  batch    Batch          @relation(fields: [batchId], references: [id])
+  term     CurriculumTerm @relation(fields: [curriculumTermId], references: [id])
+  teachers CourseOfferingTeacher[]
+  materials Material[]
+  copiedFromOffering CourseOffering?  @relation("OfferingCopy", fields: [copiedFromOfferingId], references: [id], onDelete: SetNull)
+  copiedToOfferings  CourseOffering[] @relation("OfferingCopy")
+
+  @@unique([courseId, batchId, curriculumTermId])
+  @@index([batchId, curriculumTermId])
+}
+
+model CourseOfferingTeacher {
+  offeringId String
+  teacherId  String
+  // LEAD, CO_TEACHER, ASSISTANT.
+  role       String @default("LEAD")
+
+  offering CourseOffering @relation(fields: [offeringId], references: [id], onDelete: Cascade)
+  teacher  User           @relation("OfferingTeacher", fields: [teacherId], references: [id])
+
+  @@id([offeringId, teacherId])
+  @@index([teacherId])
+}
+
+// ─── PER-STUDENT COURSE ENROLLMENT (design section 7) ──
+// On top of the batch offerings, the registrar can add or drop a course for one
+// student (carry-over, elective, transfer), each with a reason and an audit
+// entry.
+model StudentCourseEnrollment {
+  id           String                 @id @default(cuid())
+  enrollmentId String
+  courseId     String
+  kind         CourseEnrollmentKind
+  status       CourseEnrollmentStatus @default(ENROLLED)
+  reason       String?
+  addedBy      String?
+  createdAt    DateTime               @default(now())
+
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id])
+  course     Course     @relation(fields: [courseId], references: [id])
+
+  @@unique([enrollmentId, courseId])
   @@index([courseId])
 }
 

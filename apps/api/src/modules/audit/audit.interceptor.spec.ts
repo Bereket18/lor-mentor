@@ -6,6 +6,7 @@ import {
   SKIP_AUDIT_KEY,
 } from '../../common/decorators/audit.decorator';
 import { ROLES_KEY } from '../../common/decorators/roles.decorator';
+import { CAPABILITY_KEY } from '../../common/decorators/require-capability.decorator';
 import type { RequestUser } from '../../common/types/request-user';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { AuditInterceptor } from './audit.interceptor';
@@ -33,6 +34,8 @@ function createContext(
     user?: RequestUser | null;
     body?: unknown;
     params?: Record<string, string>;
+    query?: Record<string, string>;
+    controller?: new () => unknown;
   } = {},
 ): ExecutionContext {
   class UsersController {}
@@ -40,13 +43,16 @@ function createContext(
 
   const isPaymentHandler =
     handler.name === 'getReceipt' || handler.name === 'addBank';
-  const controller = isPaymentHandler ? PaymentsController : UsersController;
+  const controller =
+    options.controller ??
+    (isPaymentHandler ? PaymentsController : UsersController);
 
   const request = {
     method: options.method ?? 'POST',
     user: options.user === null ? undefined : (options.user ?? adminUser),
     body: options.body,
     params: options.params ?? { id: 'target-1' },
+    query: options.query ?? {},
     originalUrl: '/api/v1/users/target-1/role',
     headers: { 'user-agent': 'jest-agent' },
     ip: '::ffff:127.0.0.1',
@@ -230,5 +236,60 @@ describe('AuditInterceptor', () => {
       entityId: 'CBE',
       meta: { label: 'Added accepted bank' },
     });
+  });
+
+  it('audits a capability-gated mutation with the actor and the filter', async () => {
+    const advance = () => ({ ok: true });
+    Reflect.defineMetadata(CAPABILITY_KEY, 'academic.manage', advance);
+    class PromotionsController {}
+
+    const { create, interceptor } = createInterceptor();
+
+    await firstValueFrom(
+      interceptor.intercept(
+        createContext(advance, {
+          controller: PromotionsController,
+          user: { ...adminUser, id: 'registrar-1', role: 'REGISTRAR' },
+          body: { batchId: 'batch-1' },
+          params: {},
+          query: { batchId: 'batch-1' },
+        }),
+        { handle: () => of({ ok: true }) },
+      ),
+    );
+
+    expect(create.mock.calls[0]?.[0]?.data).toMatchObject({
+      actorId: 'registrar-1',
+      action: 'promotions.advance',
+      entityType: 'PromotionRun',
+      meta: {
+        label: 'Advanced a batch to its next term',
+        category: 'Academic',
+        actor: { id: 'registrar-1', role: 'REGISTRAR' },
+        changes: { batchId: 'batch-1' },
+        query: { batchId: 'batch-1' },
+      },
+    });
+  });
+
+  it('does not audit a capability-gated read', async () => {
+    const list = () => ({ ok: true });
+    Reflect.defineMetadata(CAPABILITY_KEY, 'academic.manage', list);
+    class BatchesController {}
+
+    const { create, interceptor } = createInterceptor();
+
+    await firstValueFrom(
+      interceptor.intercept(
+        createContext(list, {
+          controller: BatchesController,
+          method: 'GET',
+          params: {},
+        }),
+        { handle: () => of({ ok: true }) },
+      ),
+    );
+
+    expect(create).not.toHaveBeenCalled();
   });
 });

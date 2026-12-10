@@ -7,9 +7,12 @@ export const ALL_ROLES = [
   'TEACHER',
   'ADMIN',
   'SUPER_ADMIN',
+  'REGISTRAR',
 ] as const;
 
-const PRIVILEGED = ['ADMIN', 'SUPER_ADMIN'];
+// Admin-class. Only a SUPER_ADMIN may create or change a REGISTRAR account;
+// an ADMIN must never touch one, so it is privileged here too.
+const PRIVILEGED = ['ADMIN', 'SUPER_ADMIN', 'REGISTRAR'];
 
 export function isPrivileged(role: string): boolean {
   return PRIVILEGED.includes(role);
@@ -59,6 +62,8 @@ export function canManageReviewerAccess(
   actorRole: string,
   targetRole: string,
 ): boolean {
-  if (!isPrivileged(actorRole)) return false;
+  // Only the two administrators may touch reviewer access. The registrar is
+  // admin-class for sign-in and audit, but has no user-administration powers.
+  if (actorRole !== 'ADMIN' && actorRole !== 'SUPER_ADMIN') return false;
   return targetRole === 'TEACHER';
 }

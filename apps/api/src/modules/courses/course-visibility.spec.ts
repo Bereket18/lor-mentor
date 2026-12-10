@@ -3,9 +3,11 @@ import {
   canOpenMaterial,
   courseWhereForActor,
   materialWhereForActor,
+  loadCourseVisibilityActor,
   type CourseVisibilityActor,
   type CourseVisibilityShape,
 } from './course-visibility';
+import type { PrismaService } from '../../prisma/prisma.service';
 
 const actor = (
   overrides: Partial<CourseVisibilityActor> = {},
@@ -192,5 +194,99 @@ describe('course-visibility rule', () => {
       expect(materialWhereForActor(actor({ role: 'ADMIN' }))).toEqual({});
       expect(materialWhereForActor(actor({ role: 'TEACHER' }))).toEqual({});
     });
+  });
+});
+
+/**
+ * With the academic-batches flag ON the enrollment ledger is the source of
+ * truth for a student's department and year, so an advance changes visibility
+ * the moment it commits. With the flag OFF the derived User columns are used
+ * exactly as before.
+ */
+describe('loadCourseVisibilityActor', () => {
+  const previous = process.env.ACADEMIC_BATCHES_ENABLED;
+
+  const findUser = jest.fn();
+  const findEnrollment = jest.fn();
+  const prisma = {
+    user: { findUnique: findUser },
+    enrollment: { findFirst: findEnrollment },
+  } as unknown as PrismaService;
+
+  const student = {
+    id: 'student-1',
+    role: 'STUDENT',
+    departmentId: 'dept-old',
+    academicYearId: 'year-old',
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    findUser.mockResolvedValue(student);
+  });
+
+  afterEach(() => {
+    if (previous === undefined) delete process.env.ACADEMIC_BATCHES_ENABLED;
+    else process.env.ACADEMIC_BATCHES_ENABLED = previous;
+  });
+
+  it('uses the derived columns while the flag is off', async () => {
+    process.env.ACADEMIC_BATCHES_ENABLED = 'false';
+
+    await expect(
+      loadCourseVisibilityActor(prisma, student.id),
+    ).resolves.toMatchObject({
+      departmentId: 'dept-old',
+      academicYearId: 'year-old',
+    });
+    expect(findEnrollment).not.toHaveBeenCalled();
+  });
+
+  it('derives department and year from the current enrollment when on', async () => {
+    process.env.ACADEMIC_BATCHES_ENABLED = 'true';
+    findEnrollment.mockResolvedValue({
+      batch: { departmentId: 'dept-new' },
+      term: { semester: { academicYearId: 'year-new' } },
+    });
+
+    await expect(
+      loadCourseVisibilityActor(prisma, student.id),
+    ).resolves.toMatchObject({
+      id: student.id,
+      role: 'STUDENT',
+      departmentId: 'dept-new',
+      academicYearId: 'year-new',
+    });
+  });
+
+  it('falls back to the derived columns when the student has no current row', async () => {
+    process.env.ACADEMIC_BATCHES_ENABLED = 'true';
+    findEnrollment.mockResolvedValue(null);
+
+    await expect(
+      loadCourseVisibilityActor(prisma, student.id),
+    ).resolves.toMatchObject({
+      departmentId: 'dept-old',
+      academicYearId: 'year-old',
+    });
+  });
+
+  it('never consults the ledger for a non-student', async () => {
+    process.env.ACADEMIC_BATCHES_ENABLED = 'true';
+    findUser.mockResolvedValue({ ...student, role: 'TEACHER' });
+
+    await expect(
+      loadCourseVisibilityActor(prisma, student.id),
+    ).resolves.toMatchObject({ role: 'TEACHER', departmentId: 'dept-old' });
+    expect(findEnrollment).not.toHaveBeenCalled();
+  });
+
+  it('returns null when the user row is gone', async () => {
+    process.env.ACADEMIC_BATCHES_ENABLED = 'true';
+    findUser.mockResolvedValue(null);
+
+    await expect(
+      loadCourseVisibilityActor(prisma, student.id),
+    ).resolves.toBeNull();
   });
 });

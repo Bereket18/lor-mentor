@@ -44,9 +44,9 @@ export default function AdminLoginPage() {
       const res = await login(data.email, data.password);
       const user = res.user;
 
-      if (user.role !== "ADMIN" && user.role !== "SUPER_ADMIN") {
+      if (user.role !== "ADMIN" && user.role !== "SUPER_ADMIN" && user.role !== "REGISTRAR") {
         await logout(null);
-        setServerError("This portal is for administrators only.");
+        setServerError("This portal is for administrators and registrars only.");
         return;
       }
 

@@ -18,7 +18,10 @@ export const PROTECTED_PREFIXES = [
   "/teacher",
 ] as const;
 
-export const ADMIN_ROLES = ["ADMIN", "SUPER_ADMIN"] as const;
+// The admin portal is for the two administrators and the registrar. The
+// registrar only has academic powers; the per-page/API checks still refuse
+// payments, users, plans, audit logs and settings.
+export const ADMIN_ROLES = ["ADMIN", "SUPER_ADMIN", "REGISTRAR"] as const;
 
 export const STUDENT_ROUTES = [
   "/dashboard",

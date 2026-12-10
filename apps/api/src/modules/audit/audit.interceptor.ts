@@ -15,6 +15,7 @@ import {
 } from '../../common/decorators/audit.decorator';
 import type { AuditAdminOptions } from '../../common/decorators/audit.decorator';
 import { ROLES_KEY } from '../../common/decorators/roles.decorator';
+import { CAPABILITY_KEY } from '../../common/decorators/require-capability.decorator';
 import type { RequestUser } from '../../common/types/request-user';
 import { PrismaService } from '../../prisma/prisma.service';
 import { describeAuditEvent, isAdminRole } from './audit-action.util';
@@ -181,11 +182,18 @@ export class AuditInterceptor implements NestInterceptor {
 
     const requiredRoles =
       this.reflector.getAllAndOverride<string[]>(ROLES_KEY, targets) ?? [];
+    // Capability-gated routes (the academic surface) are admin-class by
+    // construction; audit them exactly like @Roles('ADMIN', ...) routes so a
+    // registrar's placement/move/advance is recorded with actor and filter.
+    const capability = this.reflector.getAllAndOverride<string>(
+      CAPABILITY_KEY,
+      targets,
+    );
     const isAdminRoute = requiredRoles.some(
       (role) => role === 'ADMIN' || role === 'SUPER_ADMIN',
     );
 
-    if (!isAdminRoute && !auditOptions) {
+    if (!isAdminRoute && !capability && !auditOptions) {
       return next.handle();
     }
 
@@ -262,6 +270,12 @@ export class AuditInterceptor implements NestInterceptor {
     const changes = sanitizeValue(request.body);
     if (isRecord(changes) && Object.keys(changes).length > 0) {
       meta.changes = changes;
+    }
+
+    // The filter used by a list/bulk request (e.g. departmentId, batchId, ids).
+    const query = sanitizeValue(request.query ?? {});
+    if (isRecord(query) && Object.keys(query).length > 0) {
+      meta.query = query;
     }
 
     const userAgent = firstHeader(request.headers['user-agent']);

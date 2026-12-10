@@ -407,6 +407,12 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
         where: { departmentId },
       });
       await prisma.department.deleteMany({ where: { id: departmentId } });
+      // Destroy keep-alive sockets (the suite uses a supertest agent) so the
+      // Jest worker can exit promptly instead of being force-exited.
+      const server = app.getHttpServer() as unknown as {
+        closeAllConnections?: () => void;
+      };
+      server.closeAllConnections?.();
       await app.close();
       try {
         app.get(ThrottlerStorageService).onApplicationShutdown?.();

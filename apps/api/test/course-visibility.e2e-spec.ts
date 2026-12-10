@@ -496,6 +496,11 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       for (const filename of filesWritten) {
         fs.rmSync(path.join(uploadDir, filename), { force: true });
       }
+      // Destroy keep-alive sockets so the Jest worker exits promptly.
+      const server = app.getHttpServer() as unknown as {
+        closeAllConnections?: () => void;
+      };
+      server.closeAllConnections?.();
       await app.close();
     });
 

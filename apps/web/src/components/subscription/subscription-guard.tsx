@@ -11,11 +11,11 @@ interface SubscriptionGuardProps {
 }
 
 export function SubscriptionGuard({ children }: SubscriptionGuardProps) {
-  const { user, loading: authLoading, isAdmin, isTeacher } = useAuth();
+  const { user, loading: authLoading, isAdmin, isRegistrar, isTeacher } = useAuth();
   // null = not yet checked; true/false = result known
   const [isActive, setIsActive] = useState<boolean | null>(null);
 
-  const isPrivileged = !user || isAdmin || isTeacher;
+  const isPrivileged = !user || isAdmin || isRegistrar || isTeacher;
 
   useEffect(() => {
     // Auth is still loading — wait

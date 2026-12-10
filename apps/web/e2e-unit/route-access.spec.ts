@@ -26,3 +26,20 @@ test.describe("admin anatomy access", () => {
     expect(isAllowed("/anatomy", "STUDENT")).toBe(true);
   });
 });
+
+test.describe("registrar portal access", () => {
+  test("a registrar lands in the admin shell and may open the overview", () => {
+    expect(homeFor("REGISTRAR")).toBe("/admin");
+    expect(isAllowed("/admin", "REGISTRAR")).toBe(true);
+  });
+
+  test("a registrar has no learning surfaces", () => {
+    expect(isAllowed("/anatomy", "REGISTRAR")).toBe(false);
+    expect(isAllowed("/courses", "REGISTRAR")).toBe(false);
+    expect(isAllowed("/dashboard", "REGISTRAR")).toBe(false);
+  });
+
+  test("a registrar cannot enter the teacher workspace", () => {
+    expect(isAllowed("/teacher", "REGISTRAR")).toBe(false);
+  });
+});

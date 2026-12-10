@@ -499,7 +499,7 @@ export class UsersService {
     // deleteUser(). This is a bulk, unattended operation, so it must be the
     // conservative one: skip (and leave deactivated) rather than destroy the
     // college's accounting record.
-    const [paying, subscribed] = await Promise.all([
+    const [paying, subscribed, enrolled] = await Promise.all([
       this.prisma.payment.findMany({
         where: { userId: { in: ids } },
         select: { userId: true },
@@ -508,16 +508,22 @@ export class UsersService {
         where: { userId: { in: ids } },
         select: { userId: true },
       }),
+      this.prisma.enrollment.findMany({
+        where: { studentId: { in: ids } },
+        select: { studentId: true },
+      }),
     ]);
     const retained = new Set(
       [...paying, ...subscribed].map((row) => row.userId),
     );
+    // Academic history is retained for the same reason as financial history.
+    for (const row of enrolled) retained.add(row.studentId);
     const removable = ids.filter((id) => !retained.has(id));
     const skipped = ids.length - removable.length;
 
     if (removable.length === 0) {
       return {
-        message: `No inactive accounts older than 12 months can be deleted (${skipped} retained for financial history)`,
+        message: `No inactive accounts older than 12 months can be deleted (${skipped} retained for financial or academic history)`,
         deleted: 0,
         retained: skipped,
       };
@@ -536,7 +542,7 @@ export class UsersService {
     return {
       message:
         `Deleted ${removable.length} inactive account(s)` +
-        (skipped > 0 ? `; retained ${skipped} with financial history` : ''),
+        (skipped > 0 ? `; retained ${skipped} with financial or academic history` : ''),
       deleted: removable.length,
       retained: skipped,
       users: inactive,
@@ -550,7 +556,7 @@ export class UsersService {
     actorId: string,
     actorRole: string,
   ) {
-    const validRoles = ['STUDENT', 'TEACHER', 'ADMIN', 'SUPER_ADMIN'];
+    const validRoles = ['STUDENT', 'TEACHER', 'ADMIN', 'SUPER_ADMIN', 'REGISTRAR'];
     if (!validRoles.includes(role)) {
       throw new BadRequestException('Invalid role provided');
     }
@@ -577,7 +583,12 @@ export class UsersService {
     const user = await this.prisma.user.update({
       where: { id: userId },
       data: {
-        role: role as 'STUDENT' | 'TEACHER' | 'ADMIN' | 'SUPER_ADMIN',
+        role: role as
+          | 'STUDENT'
+          | 'TEACHER'
+          | 'ADMIN'
+          | 'SUPER_ADMIN'
+          | 'REGISTRAR',
       },
       select: {
         id: true,
@@ -983,13 +994,39 @@ export class UsersService {
     ]);
     if (paymentCount > 0 || subscriptionCount > 0) {
       throw new ConflictException(
-        `This account has financial history (${paymentCount} payment(s), ${subscriptionCount} subscription(s)) and cannot be deleted. Deactivate the account instead — financial records must be retained.`,
+        `This account has financial history (${paymentCount} payment(s), ${subscriptionCount} subscription(s)) and cannot be deleted. Deactivate the account instead - financial records must be retained.`,
       );
     }
 
-    await this.prisma.$transaction(async (tx) => {
-      await this.cascadeDeleteUser(tx, userId);
-    });
+    // Academic history is retained too: the enrollment ledger and the promotion
+    // runs a person performed are the college's record. The FKs are RESTRICT, so
+    // a raw delete would surface a foreign-key error page; refuse it early with
+    // the same "deactivate instead" guidance.
+    const [enrollmentCount, promotionCount] = await Promise.all([
+      this.prisma.enrollment.count({ where: { studentId: userId } }),
+      this.prisma.promotionRun.count({ where: { actorId: userId } }),
+    ]);
+    if (enrollmentCount > 0 || promotionCount > 0) {
+      throw new ConflictException(
+        `This account has academic history (${enrollmentCount} enrollment row(s), ${promotionCount} promotion run(s)) and cannot be deleted. Deactivate the account instead - academic records must be retained.`,
+      );
+    }
+
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await this.cascadeDeleteUser(tx, userId);
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2003'
+      ) {
+        throw new ConflictException(
+          'This account still has academic or audit records and cannot be deleted. Deactivate the account instead.',
+        );
+      }
+      throw error;
+    }
 
     return { message: 'User deleted' };
   }
