@@ -286,6 +286,12 @@ if (!DATABASE_URL || !DISPOSABLE_DB) {
       await prisma.academicYear.deleteMany({
         where: { departmentId: { in: departmentIds } },
       });
+      // Another e2e suite (support) notifies every ADMIN/SUPER_ADMIN in the
+      // shared test database, so a notification can reference a user this suite
+      // is about to delete. Clear them first or the FK fails the whole suite.
+      await prisma.notification.deleteMany({
+        where: { userId: { in: userIds } },
+      });
       await prisma.user.deleteMany({ where: { id: { in: userIds } } });
       await prisma.subscriptionPlan.deleteMany({ where: { id: { in: planIds } } });
       await prisma.department.deleteMany({
